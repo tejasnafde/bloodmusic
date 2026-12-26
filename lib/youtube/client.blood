@@ -15,6 +15,8 @@ const ONLY_SONGS: str = "EgWKAQIIAWoKEAkQBRAKEAMQBA=="
 /// YouTube's own mixes never end.
 const MOST_MIX_SONGS: u64 = 150
 const MOST_PAGES: u64 = 50
+/// Some of the names YouTube gives out never get any sound, about one in four when this was written.
+const MOST_NAMES: u64 = 4
 
 /// Who asks: YouTube Music's web page, or the Vision Pro app.
 @derive(Copy)
@@ -57,9 +59,16 @@ pub fn Client.radio(mut c: Client, id: str) -> Vec<Track> needs { Web } fails { 
 
 /// The pieces of a song's sound, or why it cannot be played.
 pub fn Client.sound(mut c: Client, id: str) -> Result<Vec<Piece>, str> needs { Web } fails { NoAnswer } {
-    if c.visitor == "" { let _ = c.ask("visitor_id", .Page, "")? }
     let fields = ",\"videoId\":${quoted(id)},\"contentCheckOk\":true,\"racyCheckOk\":true"
-    match stream_list(c.ask("player", .Headset, fields)?) {
+    let answer: std.json.Value = .Null
+    for _ in 0..MOST_NAMES {
+        if c.visitor == "" { let _ = c.ask("visitor_id", .Page, "")? }
+        answer = c.ask("player", .Headset, fields)?
+        // An answer about the song, good or bad, has a status. A refused name gets an error instead.
+        if at(answer, "playabilityStatus") is .Some(_) { break }
+        c.visitor = ""
+    }
+    match stream_list(answer) {
         .Err(reason) => .Err(reason.clone())
         .Ok(formats) => {
             let .Some(list) = sound_list(Web.get(formats, "")?) else { return .Err("This song has no sound of its own") }

@@ -6,6 +6,7 @@ pub fn stream_list(answer: std.json.Value) -> Result<str, str> {
     let address = text_at(answer, "streamingData.hlsManifestUrl")
     if address != "" { return .Ok(address) }
     let reason = text_at(answer, "playabilityStatus.reason")
+    if reason == "" { reason = text_at(answer, "error.message") }
     .Err(if reason != "" { reason } else { "YouTube gave no sound for this song" })
 }
 

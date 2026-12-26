@@ -6,6 +6,7 @@ layer Web.Pretend: Web {
         if parsed(body) is .Null { return "the question is not JSON" }
         if url.starts_with("https://music.youtube.com/youtubei/v1/") {
             if url.contains("/visitor_id?") && body.contains("WEB_REMIX") { return r#"{"responseContext":{"visitorData":"me"}}"# }
+            if body.contains(r#""visitorData":"unlucky""#) { return r#"{"error":{"message":"Precondition check failed."}}"# }
             let named = body.contains(r#""visitorData":"me""#)
             if url.contains("/player?") && named && headers.contains("visionos") {
                 return if body.contains(r#""videoId":"gone""#) {
@@ -63,6 +64,14 @@ test "a song gives its pieces, after YouTube named us" {
         let c = Client.new("")
         assert c.sound("any")? == .Ok([Piece { url: "https://y.example/1", ms: 7000 }])
         assert c.sound("gone")? == .Err("Not here")
+    }
+}
+
+test "a name that YouTube refuses is replaced" {
+    provide { Web.Pretend } {
+        let c = Client { visitor: "unlucky", account: Account { login: "" } }
+        assert c.sound("any")? is .Ok(_)
+        assert c.visitor == "me"
     }
 }
 
