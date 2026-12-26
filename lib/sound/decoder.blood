@@ -76,7 +76,8 @@ fn Decoder.choose_output(mut d: Decoder) needs { Call, std.Unsafe } fails { Soun
 /// Decodes the whole ADTS frame `frame` and adds its samples to `out`. The first frames may give
 /// nothing yet.
 pub fn Decoder.push(mut d: Decoder, frame: [u8], mut out: Vec<i16>) needs { Media, Call, std.Unsafe } fails { SoundError } {
-    let sample = filled_sample(frame.len().to_u32())?
+    let size = frame.len().to_u32()
+    let sample = new_sample(size, size)?
     defer release(sample)
     let buffer: u64 = 0
     check("input buffer", Call.object_out(method(sample, TO_ONE_BUFFER), sample, mut buffer))?
@@ -95,7 +96,7 @@ pub fn Decoder.push(mut d: Decoder, frame: [u8], mut out: Vec<i16>) needs { Medi
 fn Decoder.pull(mut d: Decoder, mut out: Vec<i16>) -> bool needs { Media, Call, std.Unsafe } fails { SoundError } {
     let info = OutputInfo {}
     check("GetOutputStreamInfo", Call.output_info(method(d.object, OUTPUT_INFO), d.object, 0, mut info))?
-    let sample = filled_sample(std.num.max(info.bytes, 4096))?
+    let sample = new_sample(std.num.max(info.bytes, 4096), 0)?
     defer release(sample)
     let result = OutputBuffer { sample }
     let status: u32 = 0
@@ -121,12 +122,13 @@ fn Decoder.pull(mut d: Decoder, mut out: Vec<i16>) -> bool needs { Media, Call, 
     true
 }
 
-/// A sample with one buffer of `bytes` bytes, marked as full.
-fn filled_sample(bytes: u32) -> u64 needs { Media, Call, std.Unsafe } fails { SoundError } {
+/// A sample with one buffer of `bytes` bytes, of which `used` count as filled. The decoder refuses to
+/// write into a buffer that is already full.
+fn new_sample(bytes: u32, used: u32) -> u64 needs { Media, Call, std.Unsafe } fails { SoundError } {
     let buffer: u64 = 0
     check("MFCreateMemoryBuffer", Media.create_buffer(bytes, mut buffer))?
     defer release(buffer)
-    check("SetCurrentLength", Call.number(method(buffer, SET_LENGTH), buffer, bytes))?
+    check("SetCurrentLength", Call.number(method(buffer, SET_LENGTH), buffer, used))?
     let sample: u64 = 0
     check("MFCreateSample", Media.create_sample(mut sample))?
     errdefer release(sample)
