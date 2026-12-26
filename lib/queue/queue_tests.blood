@@ -1,0 +1,72 @@
+namespace queue
+
+fn songs(ids: [str]) -> Vec<youtube.Track> {
+    let out: Vec<youtube.Track> = []
+    for id in ids { out.push(youtube.Track { id: id.clone(), title: "", artist: "" }) }
+    out
+}
+
+fn order(q: Queue) -> str {
+    let out = ""
+    for t in q.tracks { out.push(t.id) }
+    out
+}
+
+test "an empty queue has nothing to play" {
+    let q = Queue.new()
+    assert q.current() is .None
+    assert !q.next()
+    assert !q.ended()
+    assert !q.runs_low()
+    q.repeat = .One
+    assert !q.ended()
+}
+
+test "the queue stops after its last song, unless it repeats" {
+    let q = Queue.new()
+    q.fill(songs(["a", "b"]), 0)
+    assert q.next()
+    assert !q.next()
+    assert q.at == 1
+    q.repeat = .All
+    assert q.next()
+    assert q.at == 0
+}
+
+test "repeating one song still lets the user skip it" {
+    let q = Queue.new()
+    q.fill(songs(["a", "b"]), 0)
+    q.repeat = .One
+    assert q.ended()
+    assert q.at == 0
+    assert q.next()
+    assert q.at == 1
+}
+
+test "back starts the song again once it has played a while" {
+    let q = Queue.new()
+    q.fill(songs(["a", "b"]), 1)
+    q.previous(4001)
+    assert q.at == 1
+    q.previous(4000)
+    assert q.at == 0
+    q.previous(0)
+    assert q.at == 0
+}
+
+test "more songs join without repeats" {
+    let q = Queue.new()
+    q.fill(songs(["a"]), 9)
+    assert q.at == 0
+    assert q.runs_low()
+    q.extend(songs(["a", "b", "c", "b", "d"]))
+    assert order(q) == "abcd"
+    assert !q.runs_low()
+}
+
+test "a shuffle keeps what has played and what plays" {
+    let q = Queue.new()
+    q.fill(songs(["a", "b", "c", "d", "e"]), 1)
+    q.shuffle() { n => 0 }
+    assert order(q) == "abdec"
+}

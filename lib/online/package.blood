@@ -1,0 +1,9 @@
+/// Joins `youtube` to `net`.
+Package {
+    name: "online"
+    caps: []
+    deps: [
+        Dep { name: "net", allow_ffi: true }
+        Dep { name: "youtube" }
+    ]
+}

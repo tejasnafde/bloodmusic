@@ -7,6 +7,7 @@ Package {
     deps: [
         Dep { name: "aac" }
         Dep { name: "net", allow_ffi: true }
+        Dep { name: "online", allow_ffi: true }
         Dep { name: "sound", allow_ffi: true }
         Dep { name: "vault", allow_ffi: true }
         Dep { name: "winapi", allow_ffi: true }

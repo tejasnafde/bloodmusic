@@ -1,0 +1,28 @@
+/// The one file Bloodmusic keeps: the encrypted sign-in.
+namespace player
+
+/// The folder for the one file Bloodmusic keeps.
+fn folder() -> Option<str> needs { std.sys.Env } {
+    let base = std.sys.Env.var_non_empty("LOCALAPPDATA") ?? return .None
+    .Some("$base\\Bloodmusic")
+}
+
+/// The saved sign-in, or "" when there is none that this Windows account can read.
+fn load_login() -> str needs { std.sys.Env, std.sys.Fs, vault.Dpapi, winapi.Kernel, std.Unsafe } {
+    let dir = folder() ?? return ""
+    let locked = std.sys.Fs.read("$dir\\sign-in.bin") ?? return ""
+    vault.unlock(locked) ?? ""
+}
+
+/// Saves `login` encrypted, or removes the file when it is empty.
+fn save_login(login: str) needs { std.sys.Env, std.sys.Fs, vault.Dpapi, winapi.Kernel, std.Unsafe } {
+    let dir = folder() ?? return
+    let path = "$dir\\sign-in.bin"
+    if login == "" {
+        std.sys.Fs.remove(path) ?? ()
+        return
+    }
+    let locked = vault.lock(login) ?? return
+    std.sys.Fs.create_dir(dir) ?? ()
+    std.sys.Fs.write_atomic(path, locked) ?? ()
+}

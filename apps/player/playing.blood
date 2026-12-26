@@ -1,0 +1,164 @@
+/// The worker that fetches, decodes and plays. It sleeps while nothing plays.
+namespace player
+
+const TICK_NS: u64 = 250_000_000
+/// Pieces that wait in the speaker. One piece is about 7 seconds.
+const AHEAD: u64 = 2
+
+bundle Audio = { std.Unsafe, winapi.Kernel, winapi.User, net.WinHttp, sound.Media, sound.Wave, sound.Call }
+
+/// The song that plays, and what plays it.
+struct Deck {
+    client: youtube.Client
+    session: u64
+    /// Empty when there is no song.
+    id: str = ""
+    pieces: Vec<youtube.Piece>
+    /// The next piece to fetch.
+    next: u64 = 0
+    /// Where the sound in the speaker began.
+    from_ms: u64 = 0
+    /// How much of the next piece comes before `from_ms`.
+    skip_ms: u64 = 0
+    /// Whether the pieces were asked for again after one was refused.
+    renewed: bool = false
+    paused: bool = false
+    volume: u32 = 100
+    decoder: sound.Decoder
+    speaker: sound.Speaker
+}
+
+/// Follows orders until `orders` closes.
+fn play_songs(orders: std.sync.Channel<Play>, events: std.sync.Channel<Event>, window: u64, session: u64) needs { youtube.Web, Audio } {
+    // Without Media Foundation every song fails with a message, and the window still works.
+    let _ = try sound.start()
+    let d = Deck { client: youtube.Client.new(""), session, pieces: [], decoder: sound.Decoder.closed(), speaker: sound.Speaker.closed() }
+    while true {
+        if d.id == "" || d.paused {
+            d.follow(orders.recv() ?? break, orders.len(), events, window)
+        } else {
+            match orders.recv_timeout(TICK_NS) {
+                .Ok(order) => d.follow(order, orders.len(), events, window)
+                .Err(.Closed) => break
+                .Err(.Timeout) => {}
+            }
+        }
+        if d.id != "" && !d.paused { d.go_on(events, window) }
+    }
+    d.hush()
+}
+
+/// `more` is how many orders wait behind this one.
+fn Deck.follow(mut d: Deck, order: Play, more: u64, events: std.sync.Channel<Event>, window: u64) needs { youtube.Web, Audio } {
+    match order {
+        .Song { id } => {
+            d.stop()
+            // Someone who skips quickly only wants the last song.
+            if more == 0 { d.start(id, events, window) }
+        }
+        .Pause => {
+            d.paused = true
+            d.speaker.pause()
+        }
+        .Resume => {
+            d.paused = false
+            d.speaker.resume()
+        }
+        .Seek { ms } => {
+            let (piece, into) = youtube.piece_at(d.pieces, ms)
+            d.hush()
+            d.next = piece
+            d.skip_ms = into
+            d.from_ms = ms
+            d.paused = false
+        }
+        .Volume { level } => {
+            d.volume = level
+            d.speaker.set_volume(level)
+        }
+        .Stop => d.stop()
+    }
+}
+
+fn Deck.start(mut d: Deck, id: str, events: std.sync.Channel<Event>, window: u64) needs { youtube.Web, winapi.User } {
+    match d.client.sound(id) ?? .Err("No connection to YouTube") {
+        .Err(reason) => tell(events, window, .Failed { id: id.clone(), text: reason.clone() })
+        .Ok(pieces) => {
+            let ms: u64 = 0
+            for p in pieces { ms += p.ms }
+            tell(events, window, .Started { id: id.clone(), ms })
+            d.id = id.clone()
+            d.pieces = pieces.clone()
+        }
+    }
+}
+
+/// Closes the sound. The next one may have another format.
+fn Deck.hush(mut d: Deck) needs { Audio } {
+    d.speaker.close()
+    d.decoder.close()
+}
+
+fn Deck.stop(mut d: Deck) needs { Audio } {
+    d.hush()
+    d.id = ""
+    d.next = 0
+    d.from_ms = 0
+    d.skip_ms = 0
+    d.renewed = false
+    d.paused = false
+}
+
+/// Fetches when needed, and tells the window how far the song is.
+fn Deck.go_on(mut d: Deck, events: std.sync.Channel<Event>, window: u64) needs { youtube.Web, Audio } {
+    let trouble = try {
+        if d.feed()? {
+            tell(events, window, .Position { id: d.id.clone(), ms: d.from_ms + d.speaker.heard_ms() })
+            return
+        }
+        ""
+    } catch {
+        net.Offline { .. } => "The connection was lost"
+        aac.NotAac { .. } => "YouTube stopped sending this song"
+        sound.SoundError { step, code } => "Windows cannot play this ($step, $code)"
+    }
+    tell(events, window, if trouble == "" { Event.Ended { id: d.id.clone() } } else { Event.Failed { id: d.id.clone(), text: trouble } })
+    d.stop()
+}
+
+/// Keeps the speaker filled. False when the whole song was heard.
+fn Deck.feed(mut d: Deck) -> bool needs { youtube.Web, Audio } fails { net.Offline, aac.NotAac, sound.SoundError } {
+    let waiting = d.speaker.waiting()
+    if d.next >= d.pieces.len() { return waiting > 0 }
+    if waiting >= AHEAD { return true }
+    let answer = net.get(d.session, d.pieces[d.next].url, "")?
+    if answer.status != 200 && !d.renewed {
+        // The addresses of a song stop working after some hours, for example after a long pause.
+        d.renewed = true
+        match d.client.sound(d.id) ?? .Err("") {
+            .Ok(pieces) => { d.pieces = pieces.clone() }
+            .Err(_) => {}
+        }
+        return true
+    }
+    let at = aac.skip_id3(answer.body)
+    let format = aac.format(answer.body, at)?
+    if !d.decoder.is_open() { d.decoder = sound.Decoder.open(format)? }
+    let samples: Vec<i16> = []
+    while aac.frame_len(answer.body, at) is .Some(len) {
+        d.decoder.push(answer.body.view_of()[at..at + len], mut samples)?
+        at += len
+    }
+    let rate = d.decoder.rate
+    let channels = d.decoder.channels
+    if !d.speaker.is_open() {
+        d.speaker = sound.Speaker.open(rate, channels)?
+        d.speaker.set_volume(d.volume)
+    }
+    let skip = std.num.min(d.skip_ms * rate.to_u64() / 1000 * channels.to_u64(), samples.len())
+    d.speaker.play(samples.view_of()[skip..samples.len()])?
+    d.skip_ms = 0
+    d.next += 1
+    d.renewed = false
+    true
+}

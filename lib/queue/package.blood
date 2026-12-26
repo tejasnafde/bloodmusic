@@ -1,0 +1,6 @@
+/// What plays, and what plays next.
+Package {
+    name: "queue"
+    caps: []
+    deps: [Dep { name: "youtube" }]
+}

@@ -1,14 +1,5 @@
 namespace live_probe
 
-layer youtube.Web.Real(session: u64): youtube.Web needs { net.WinHttp } {
-    fn post(url: str, headers: str, body: str) -> str fails { youtube.NoAnswer } {
-        try { std.text.from_utf8_lossy(net.post(session, url, headers, body)?.body) } catch { net.Offline { .. } => fail youtube.NoAnswer {} }
-    }
-    fn get(url: str, headers: str) -> str fails { youtube.NoAnswer } {
-        try { std.text.from_utf8_lossy(net.get(session, url, headers)?.body) } catch { net.Offline { .. } => fail youtube.NoAnswer {} }
-    }
-}
-
 /// 1 when the vault fails, 2 when there is no HTTPS, 3 when YouTube finds no songs. YouTube refusing
 /// the sound, or a computer without an output, is only printed: neither is a fault of this code.
 pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {

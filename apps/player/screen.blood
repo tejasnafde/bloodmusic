@@ -1,0 +1,246 @@
+/// What the window shows and what a click in it means, as plain data. Nothing here calls Windows.
+namespace player
+
+pub const WIDTH: i32 = 360
+pub const HEIGHT: i32 = 520
+const TOP: i32 = 52
+const BOTTOM: i32 = 116
+const ROW: i32 = 44
+const PAD: i32 = 14
+
+const BACK: u32 = 0x181818
+const PANEL: u32 = 0x202020
+const FIELD: u32 = 0x2B2B2B
+const LINE: u32 = 0x3A3A3A
+const WHITE: u32 = 0xF2F2F2
+const GREY: u32 = 0xA0A0A0
+const RED: u32 = 0xF04A5E
+
+// Characters of the "Segoe MDL2 Assets" font.
+const PLAY: u32 = 0xE768
+const PAUSE: u32 = 0xE769
+const NEXT: u32 = 0xE893
+const PREVIOUS: u32 = 0xE892
+const SHUFFLE: u32 = 0xE8B1
+const REPEAT_ALL: u32 = 0xE8EE
+const REPEAT_ONE: u32 = 0xE8ED
+const SEARCH: u32 = 0xE721
+const LIBRARY: u32 = 0xE8F1
+const GO_BACK: u32 = 0xE72B
+const VOLUME: u32 = 0xE767
+
+@derive(Copy, Eq, Show)
+pub enum Page { Queue, Search, Lists, List }
+
+/// Everything the window shows.
+pub struct Screen {
+    pub page: Page = .Queue
+    pub query: str = ""
+    pub queue: queue.Queue
+    /// The songs of the `Search` and `List` pages.
+    pub shown: Vec<youtube.Track>
+    pub lists: Vec<youtube.Playlist>
+    /// Said instead of an empty list, or under the song's title.
+    pub note: str = ""
+    /// The first visible row, in pixels at 96 DPI.
+    pub scroll: i32 = 0
+    pub playing: bool = false
+    pub position_ms: u64 = 0
+    pub length_ms: u64 = 0
+    /// 0 to 100.
+    pub volume: u32 = 60
+}
+
+pub fn Screen.new() -> Screen { Screen { queue: queue.Queue.new(), shown: [], lists: [] } }
+
+/// What a click means.
+@derive(Copy, Eq, Show)
+pub enum Action {
+    Nothing
+    Row { index: u64 }
+    Library
+    Toggle
+    Next
+    Previous
+    Shuffle
+    Repeat
+    Seek { permille: u32 }
+    Volume { level: u32 }
+}
+
+pub fn Screen.rows(s: Screen) -> u64 {
+    match s.page {
+        .Queue => s.queue.tracks.len()
+        .Lists => s.lists.len()
+        _ => s.shown.len()
+    }
+}
+
+const LIST_HEIGHT: i32 = HEIGHT - TOP - BOTTOM
+
+/// Moves the list by `by` pixels, but never past its ends.
+pub fn Screen.scroll_by(mut s: Screen, by: i32) {
+    let most = std.num.max(s.rows().to_i32() * ROW - LIST_HEIGHT, 0)
+    s.scroll = std.num.clamp(s.scroll + by, 0, most)
+}
+
+/// Opens a page at its top, or the queue at its current song.
+pub fn Screen.go(mut s: Screen, page: Page) {
+    s.page = page
+    s.note = ""
+    s.scroll = 0
+    if page == .Queue { s.scroll_by((s.queue.at.to_i32() - 2) * ROW) }
+}
+
+/// The buttons under the list: an action, its middle, and the size of its symbol.
+fn buttons() -> [(Action, i32, i32); 5] {
+    let mid = WIDTH / 2
+    [(Action.Shuffle, mid - 104, 14), (Action.Previous, mid - 52, 16), (Action.Toggle, mid, 22), (Action.Next, mid + 52, 16), (Action.Repeat, mid + 104, 14)]
+}
+
+const PROGRESS_Y: i32 = HEIGHT - BOTTOM + 58
+const BUTTONS_Y: i32 = HEIGHT - 30
+const VOLUME_X: i32 = WIDTH - 84
+const VOLUME_W: i32 = 70
+const VOLUME_Y: i32 = HEIGHT - BOTTOM + 24
+
+/// `x` and `y` are pixels at 96 DPI.
+pub fn Screen.click(s: Screen, x: i32, y: i32) -> Action {
+    if x < 0 || y < 0 || x >= WIDTH || y >= HEIGHT { return .Nothing }
+    if y < TOP { return if x < 46 { .Library } else { .Nothing } }
+    if y < HEIGHT - BOTTOM {
+        let index = ((y - TOP + s.scroll) / ROW).to_u64()
+        return if index < s.rows() { .Row { index } } else { .Nothing }
+    }
+    if y >= VOLUME_Y - 10 && y < VOLUME_Y + 14 && x >= VOLUME_X - 4 {
+        return .Volume { level: (std.num.clamp(x - VOLUME_X, 0, VOLUME_W) * 100 / VOLUME_W).to_u32() }
+    }
+    if y >= PROGRESS_Y - 8 && y < PROGRESS_Y + 12 {
+        return .Seek { permille: (std.num.clamp(x - PAD, 0, WIDTH - PAD * 2) * 1000 / (WIDTH - PAD * 2)).to_u32() }
+    }
+    if y >= BUTTONS_Y - 18 {
+        for (action, middle, _) in buttons() {
+            if x >= middle - 24 && x < middle + 24 { return action }
+        }
+    }
+    .Nothing
+}
+
+fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// "3:05", or "1:02:03".
+fn clock(ms: u64) -> str {
+    let s = ms / 1000
+    if s >= 3600 { "${s / 3600}:${two(s / 60 % 60)}:${two(s % 60)}" } else { "${s / 60}:${two(s % 60)}" }
+}
+
+/// Collects shapes, and turns pixels at 96 DPI into pixels of this screen.
+struct Paper { dpi: u32, shapes: Vec<draw.Shape> }
+
+fn Paper.fill(mut p: Paper, x: i32, y: i32, w: i32, h: i32, color: u32) {
+    p.shapes.push(draw.Shape.Fill { x: draw.px(x, p.dpi), y: draw.px(y, p.dpi), w: draw.px(w, p.dpi), h: std.num.max(draw.px(h, p.dpi), 1), color })
+}
+
+fn Paper.text(mut p: Paper, x: i32, y: i32, w: i32, size: i32, color: u32, text: str) {
+    p.shapes.push(draw.Shape.Text { x: draw.px(x, p.dpi), y: draw.px(y, p.dpi), w: draw.px(w, p.dpi), size: draw.px(size, p.dpi), color, right: false, text: text.clone() })
+}
+
+fn Paper.icon(mut p: Paper, middle: i32, y: i32, size: i32, color: u32, code: u32) {
+    p.shapes.push(draw.Shape.Icon { x: draw.px(middle - size / 2, p.dpi), y: draw.px(y - size / 2, p.dpi), size: draw.px(size, p.dpi), color, code })
+}
+
+pub fn Screen.paint(s: Screen, dpi: u32) -> Vec<draw.Shape> {
+    let p = Paper { dpi, shapes: [] }
+    s.paint_list(mut p)
+    // The bars above and below cover the rows that stick out.
+    p.fill(0, 0, WIDTH, TOP, BACK)
+    let deep = s.page == .Lists || s.page == .List
+    p.icon(24, 26, 16, WHITE, if deep { GO_BACK } else { LIBRARY })
+    p.fill(46, 10, WIDTH - 46 - PAD, 32, FIELD)
+    p.icon(62, 26, 12, GREY, SEARCH)
+    // The mark after the words shows that typing goes here.
+    if s.query == "" { p.text(76, 17, WIDTH - 100, 14, GREY, "Search songs") } else { p.text(76, 17, WIDTH - 100, 14, WHITE, "${s.query}|") }
+    s.paint_player(mut p)
+    p.shapes
+}
+
+fn Screen.paint_list(s: Screen, mut p: Paper) {
+    let rows = s.rows()
+    if rows == 0 {
+        let hint = if s.note != "" { s.note } else if s.page == .Queue { "Search for a song to start" } else { "Nothing here" }
+        p.text(PAD, TOP + 20, WIDTH - PAD * 2, 14, GREY, hint)
+        return
+    }
+    let playing = if s.queue.current() is .Some(t) { t.id.clone() } else { "" }
+    let first = (s.scroll / ROW).to_u64()
+    for i in first..std.num.min(rows, first + (LIST_HEIGHT / ROW).to_u64() + 2) {
+        let y = TOP + i.to_i32() * ROW - s.scroll
+        if s.page == .Lists {
+            let l = s.lists[i]
+            // A heading has no id.
+            if l.id == "" { p.text(PAD, y + 18, WIDTH - PAD * 2, 15, GREY, l.title) } else { p.text(PAD, y + 12, WIDTH - PAD * 2, 14, WHITE, l.title) }
+            continue
+        }
+        let (id, title, artist) = if s.page == .Queue {
+            let t = s.queue.tracks[i]
+            (t.id.clone(), t.title.clone(), t.artist.clone())
+        } else {
+            let t = s.shown[i]
+            (t.id.clone(), t.title.clone(), t.artist.clone())
+        }
+        let now = if s.page == .Queue { i == s.queue.at } else { id == playing }
+        p.text(PAD, y + 4, WIDTH - PAD * 2, 14, if now { RED } else { WHITE }, title)
+        p.text(PAD, y + 23, WIDTH - PAD * 2, 12, GREY, artist)
+    }
+    let all = rows.to_i32() * ROW
+    if all > LIST_HEIGHT {
+        let tall = std.num.max(LIST_HEIGHT * LIST_HEIGHT / all, 24)
+        p.fill(WIDTH - 4, TOP + (LIST_HEIGHT - tall) * s.scroll / (all - LIST_HEIGHT), 3, tall, LINE)
+    }
+}
+
+fn Screen.paint_player(s: Screen, mut p: Paper) {
+    let top = HEIGHT - BOTTOM
+    p.fill(0, top, WIDTH, BOTTOM, PANEL)
+    if s.queue.current() is .Some(t) {
+        p.text(PAD, top + 10, VOLUME_X - PAD - 30, 14, WHITE, t.title)
+        p.text(PAD, top + 30, VOLUME_X - PAD - 30, 12, if s.note != "" { RED } else { GREY }, if s.note != "" { s.note.clone() } else { t.artist.clone() })
+    }
+    p.icon(VOLUME_X - 14, VOLUME_Y + 2, 12, GREY, VOLUME)
+    p.fill(VOLUME_X, VOLUME_Y, VOLUME_W, 3, LINE)
+    p.fill(VOLUME_X, VOLUME_Y, VOLUME_W * s.volume.to_i32() / 100, 3, WHITE)
+    let wide = WIDTH - PAD * 2
+    p.fill(PAD, PROGRESS_Y, wide, 3, LINE)
+    if s.length_ms > 0 {
+        let heard = std.num.min(s.position_ms, s.length_ms)
+        p.fill(PAD, PROGRESS_Y, (wide.to_u64() * heard / s.length_ms).to_i32(), 3, RED)
+        p.text(PAD, PROGRESS_Y + 8, 60, 11, GREY, clock(heard))
+        p.shapes.push(draw.Shape.Text { x: draw.px(WIDTH - PAD - 60, p.dpi), y: draw.px(PROGRESS_Y + 8, p.dpi), w: draw.px(60, p.dpi), size: draw.px(11, p.dpi), color: GREY, right: true, text: clock(s.length_ms) })
+    }
+    for (action, middle, size) in buttons() {
+        let (code, color) = match action {
+            .Shuffle => (SHUFFLE, GREY)
+            .Previous => (PREVIOUS, WHITE)
+            .Toggle => (if s.playing { PAUSE } else { PLAY }, WHITE)
+            .Next => (NEXT, WHITE)
+            _ => (if s.queue.repeat == .One { REPEAT_ONE } else { REPEAT_ALL }, if s.queue.repeat == .Off { GREY } else { RED })
+        }
+        p.icon(middle, BUTTONS_Y, size, color, code)
+    }
+}
+
+/// Changes the search words by one typed character. Returns whether they changed.
+pub fn Screen.typed(mut s: Screen, unit: u16) -> bool {
+    if unit == 8 {
+        if s.query == "" { return false }
+        // The start of the last character, which may take several bytes.
+        let end = s.query.len() - 1
+        while end > 0 && s.query.byte(end) & 0xC0 == 0x80 { end -= 1 }
+        s.query = s.query[0..end].clone()
+        return true
+    }
+    // Controls, and halves of characters outside the basic plane.
+    if unit < 32 || unit == 127 || (unit >= 0xD800 && unit < 0xE000) || s.query.len() > 200 { return false }
+    s.query = "${s.query}${std.utf16.utf16_to_utf8_lossy([unit])}"
+    true
+}

@@ -57,7 +57,6 @@ METHODS = {
     "OUTPUT_TYPE": ("IMFTransform", "GetOutputAvailableType", "available_type"),
     "SET_INPUT_TYPE": ("IMFTransform", "SetInputType", "give"),
     "SET_OUTPUT_TYPE": ("IMFTransform", "SetOutputType", "give"),
-    "MESSAGE": ("IMFTransform", "ProcessMessage", "message"),
     "INPUT": ("IMFTransform", "ProcessInput", "give"),
     "OUTPUT": ("IMFTransform", "ProcessOutput", "output"),
 }
@@ -71,9 +70,13 @@ GUIDS = {
 # Expression in the headers -> the number the Blood code uses for it. Blood constants are read by name.
 CONSTANTS = {
     **{name: name for name in ("WM_CLOSE WM_ACTIVATE WM_PAINT WM_SETTINGCHANGE WM_DISPLAYCHANGE WM_CONTEXTMENU "
-                               "WM_TIMER WM_LBUTTONUP WM_RBUTTONUP WM_DPICHANGED NIM_ADD NIM_MODIFY NIM_DELETE").split()},
+                               "WM_KEYDOWN WM_CHAR WM_MOUSEMOVE WM_LBUTTONDOWN WM_MOUSEWHEEL WM_HOTKEY WM_TIMER WM_LBUTTONUP WM_RBUTTONUP WM_DPICHANGED NIM_ADD NIM_MODIFY NIM_DELETE").split()},
     "NIF_MESSAGE | NIF_ICON | NIF_TIP": "NIF_ALL",
     "CRYPTPROTECT_UI_FORBIDDEN": 1,
+    "VK_MEDIA_PLAY_PAUSE": 0xB3,
+    "VK_MEDIA_NEXT_TRACK": 0xB0,
+    "VK_MEDIA_PREV_TRACK": 0xB1,
+    "MOD_NOREPEAT": 0x4000,
     "WHDR_DONE": "WHDR_DONE",
     "TIME_SAMPLES": 2,
     "WAVE_MAPPER": 0xFFFFFFFF,
@@ -90,7 +93,6 @@ CONSTANTS = {
     "MFSTARTUP_LITE": 1,
     "COINIT_MULTITHREADED": 0,
     "CLSCTX_INPROC_SERVER": 1,
-    "MFT_MESSAGE_COMMAND_FLUSH": 0,
     "WAVE_FORMAT_MPEG_HEAAC": 0x1610,
     "(unsigned)MF_E_TRANSFORM_NEED_MORE_INPUT": "NEED_MORE",
     "(unsigned)MF_E_TRANSFORM_STREAM_CHANGE": "FORMAT_CHANGED",

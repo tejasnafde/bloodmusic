@@ -6,7 +6,7 @@ namespace vault
 pub struct Blob { pub bytes: u32 = 0, pub data: u64 = 0 }
 
 @target(os: "windows")
-pub extern service Dpapi {
+pub shareable extern service Dpapi {
     fn protect(plain: Blob, about: u64, entropy: u64, reserved: u64, prompt: u64, flags: u32, mut out: Blob) -> i32 = "CryptProtectData";
     fn unprotect(locked: Blob, about: u64, entropy: u64, reserved: u64, prompt: u64, flags: u32, mut out: Blob) -> i32 = "CryptUnprotectData";
     fn local_free(memory: u64) -> u64 = "LocalFree";

@@ -1,0 +1,78 @@
+namespace player
+
+fn songs(n: u64) -> Vec<youtube.Track> {
+    let out: Vec<youtube.Track> = []
+    for i in 0..n { out.push(youtube.Track { id: "$i", title: "Song $i", artist: "Someone" }) }
+    out
+}
+
+test "a click finds its row, also after scrolling" {
+    let s = Screen.new()
+    s.queue.fill(songs(50), 0)
+    assert s.click(100, TOP + 1) == .Row { index: 0 }
+    assert s.click(100, TOP + ROW) == .Row { index: 1 }
+    s.scroll_by(ROW * 3 + 10)
+    assert s.click(100, TOP + 1) == .Row { index: 3 }
+    // Below the last row there is nothing.
+    let short = Screen.new()
+    short.queue.fill(songs(1), 0)
+    assert short.click(100, TOP + ROW + 5) == .Nothing
+}
+
+test "the list stops at both ends" {
+    let s = Screen.new()
+    s.queue.fill(songs(10), 0)
+    s.scroll_by(-50)
+    assert s.scroll == 0
+    s.scroll_by(100000)
+    assert s.scroll == 10 * ROW - LIST_HEIGHT
+    // Fewer songs than fit cannot scroll.
+    s.queue.fill(songs(2), 0)
+    s.scroll_by(100)
+    assert s.scroll == 0
+}
+
+test "every button does what its symbol says" {
+    let s = Screen.new()
+    for (action, middle, _) in buttons() { assert s.click(middle, BUTTONS_Y) == action }
+    assert s.click(24, 26) == .Library
+}
+
+test "the sliders cover their whole range" {
+    let s = Screen.new()
+    assert s.click(PAD, PROGRESS_Y) == .Seek { permille: 0 }
+    assert s.click(WIDTH - PAD, PROGRESS_Y) == .Seek { permille: 1000 }
+    assert s.click(VOLUME_X, VOLUME_Y) == .Volume { level: 0 }
+    assert s.click(VOLUME_X + VOLUME_W, VOLUME_Y) == .Volume { level: 100 }
+}
+
+test "a click outside means nothing" {
+    let s = Screen.new()
+    assert s.click(-1, 100) == .Nothing
+    assert s.click(10, HEIGHT) == .Nothing
+}
+
+test "typing and deleting keep whole characters" {
+    let s = Screen.new()
+    for unit in std.utf16.utf8_to_utf16("aé") { assert s.typed(unit) }
+    assert s.query == "aé"
+    assert s.typed(8)
+    assert s.query == "a"
+    assert s.typed(8)
+    assert !s.typed(8)
+    // Enter and half a character are not text.
+    assert !s.typed(13)
+    assert !s.typed(0xD83D)
+}
+
+test "times are read like a clock" {
+    assert clock(0) == "0:00"
+    assert clock(185_999) == "3:05"
+    assert clock(3_723_000) == "1:02:03"
+}
+
+test "only the rows in sight are drawn" {
+    let s = Screen.new()
+    s.queue.fill(songs(5000), 0)
+    assert s.paint(96).len() < 60
+}

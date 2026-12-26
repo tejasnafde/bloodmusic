@@ -1,0 +1,79 @@
+namespace queue
+
+@derive(Copy, Eq, Show)
+pub enum Repeat { Off, All, One }
+
+pub struct Queue {
+    pub tracks: Vec<youtube.Track>
+    pub at: u64 = 0
+    pub repeat: Repeat = .Off
+}
+
+pub fn Queue.new() -> Queue { Queue { tracks: [] } }
+
+pub fn Queue.current(q: Queue) -> Option<view youtube.Track> {
+    if q.at < q.tracks.len() {
+        let t: view youtube.Track = q.tracks[q.at]
+        .Some(t)
+    } else {
+        .None
+    }
+}
+
+/// Replaces everything, and starts at `at`.
+pub fn Queue.fill(mut q: Queue, move tracks: Vec<youtube.Track>, at: u64) {
+    q.tracks = move tracks
+    q.at = std.num.min(at, std.num.max(q.tracks.len(), 1) - 1)
+}
+
+/// Adds the songs that are not in the queue yet.
+pub fn Queue.extend(mut q: Queue, tracks: [youtube.Track]) {
+    for t in tracks {
+        if !q.holds(t.id) { q.tracks.push(t.clone()) }
+    }
+}
+
+fn Queue.holds(q: Queue, id: str) -> bool {
+    for t in q.tracks { if t.id == id { return true } }
+    false
+}
+
+/// Moves to the next song. False when there is none.
+pub fn Queue.next(mut q: Queue) -> bool {
+    if q.at + 1 < q.tracks.len() {
+        q.at += 1
+        return true
+    }
+    if q.repeat == .Off || q.tracks.len() == 0 { return false }
+    q.at = 0
+    true
+}
+
+/// Moves on when a song ends by itself, which is the only time that repeating one song matters.
+pub fn Queue.ended(mut q: Queue) -> bool { if q.repeat == .One { q.at < q.tracks.len() } else { q.next() } }
+
+/// Moves back. A song that has played for a while starts again instead.
+pub fn Queue.previous(mut q: Queue, played_ms: u64) {
+    if played_ms <= 4000 && q.at > 0 { q.at -= 1 }
+}
+
+/// Whether it is time to ask for more songs like the last one.
+pub fn Queue.runs_low(q: Queue) -> bool { q.tracks.len() > 0 && q.repeat == .Off && q.at + 3 > q.tracks.len() }
+
+/// Mixes the songs after the current one. `random` gives a number below its argument.
+pub fn Queue.shuffle(mut q: Queue, random: |u64| -> u64) {
+    let first = q.at + 1
+    let i = q.tracks.len()
+    while i > first + 1 {
+        i -= 1
+        q.tracks.swap(i, first + random(i - first + 1))
+    }
+}
+
+pub fn Repeat.after(r: Repeat) -> Repeat {
+    match r {
+        .Off => .All
+        .All => .One
+        .One => .Off
+    }
+}

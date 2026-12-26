@@ -11,6 +11,11 @@ pub struct Speaker {
     priv blocks: Vec<u64>
 }
 
+/// A speaker that is not open yet. Nothing waits in it.
+pub fn Speaker.closed() -> Speaker { Speaker { device: 0, rate: 0, blocks: [] } }
+
+pub fn Speaker.is_open(s: Speaker) -> bool { s.device != 0 }
+
 /// Opens the default output. It fails when the computer has none.
 pub fn Speaker.open(rate: u32, channels: u32) -> Speaker needs { Wave } fails { SoundError } {
     let device: u64 = 0
@@ -64,10 +69,10 @@ pub fn Speaker.waiting(mut s: Speaker) -> u64 needs { Wave, winapi.Kernel, std.U
     s.blocks.len()
 }
 
-/// How much has been heard since `open` or `stop`, in milliseconds.
+/// How much has been heard since `open`, in milliseconds.
 pub fn Speaker.heard_ms(s: Speaker) -> u64 needs { Wave } {
     let time = WaveTime {}
-    if Wave.position(s.device, mut time, 12) != 0 || time.kind != 2 { return 0 }
+    if s.device == 0 || Wave.position(s.device, mut time, 12) != 0 || time.kind != 2 { return 0 }
     time.samples.to_u64() * 1000 / s.rate.to_u64()
 }
 
@@ -85,14 +90,12 @@ fn loudness(level: u32) -> u32 {
     n * n * 0xFFFF / 10000
 }
 
-/// Drops everything that waits.
-pub fn Speaker.stop(mut s: Speaker) needs { Wave, winapi.Kernel, std.Unsafe } {
+/// Drops everything that waits, and gives the output back.
+pub fn Speaker.close(mut s: Speaker) needs { Wave, winapi.Kernel, std.Unsafe } {
+    if s.device == 0 { return }
     // This marks every block as played.
     let _ = Wave.reset(s.device)
     let _ = s.waiting()
-}
-
-pub fn Speaker.close(mut s: Speaker) needs { Wave, winapi.Kernel, std.Unsafe } {
-    s.stop()
     let _ = Wave.close(s.device)
+    s.device = 0
 }

@@ -21,7 +21,7 @@ pub struct WaveHeader {
 pub struct WaveTime { pub kind: u32 = 2, pub samples: u32 = 0, pub unused: u32 = 0 }
 
 @target(os: "windows")
-pub extern service Wave {
+pub shareable extern service Wave {
     fn open(mut device: u64, which: u32, @ptr format: [u16], callback: u64, instance: u64, flags: u32) -> u32 = "waveOutOpen";
     fn prepare(device: u64, header: u64, bytes: u32) -> u32 = "waveOutPrepareHeader";
     fn write(device: u64, header: u64, bytes: u32) -> u32 = "waveOutWrite";

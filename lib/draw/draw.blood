@@ -6,6 +6,8 @@ pub enum Shape {
     Fill { x: i32, y: i32, w: i32, h: i32, color: u32 }
     /// One line of text inside `x..x + w`, starting at `y`, `size` pixels tall.
     Text { x: i32, y: i32, w: i32, size: i32, color: u32, right: bool, text: str }
+    /// A symbol from the icon font of Windows, by its character code.
+    Icon { x: i32, y: i32, size: i32, color: u32, code: u32 }
 }
 
 /// `n` pixels at 96 DPI, on a screen with `dpi`.

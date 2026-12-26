@@ -1,0 +1,48 @@
+/// What the three threads tell each other. The window asks, and the two workers answer with events.
+namespace player
+
+/// For the worker that asks YouTube.
+pub enum Ask {
+    Search { query: str }
+    Radio { id: str }
+    Library
+    Playlist { id: str }
+    SignIn
+    SignOut
+}
+
+/// For the worker that plays.
+pub enum Play {
+    Song { id: str }
+    Pause
+    Resume
+    Seek { ms: u64 }
+    Volume { level: u32 }
+    Stop
+}
+
+pub enum Event {
+    Found { query: str, tracks: Vec<youtube.Track> }
+    /// Songs like the song `id`.
+    Similar { id: str, tracks: Vec<youtube.Track> }
+    Lists { lists: Vec<youtube.Playlist> }
+    Opened { id: str, tracks: Vec<youtube.Track> }
+    /// The user has to allow `shown` on the web page `page`.
+    Code { shown: str, page: str }
+    /// The sign-in to save from now on. Empty after signing out.
+    Account { login: str }
+    /// A question did not work out.
+    Trouble { text: str }
+    /// The song `id` started, and lasts `ms`.
+    Started { id: str, ms: u64 }
+    Position { id: str, ms: u64 }
+    Ended { id: str }
+    /// The song `id` cannot be played.
+    Failed { id: str, text: str }
+}
+
+/// Puts `event` in the window's queue and wakes the window.
+fn tell(events: std.sync.Channel<Event>, window: u64, move event: Event) needs { winapi.User } {
+    let _ = events.try_send(move event)
+    let _ = winapi.User.post_message(window, winapi.WM_WAKE, 0, 0)
+}

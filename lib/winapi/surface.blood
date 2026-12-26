@@ -19,9 +19,7 @@ pub fn present(hwnd: u64, background: u32, shapes: [draw.Shape]) needs { User, G
     let _ = Gdi.set_dc_brush_color(dc, colorref(background))
     let _ = User.fill_rect(dc, area, brush)
     let _ = Gdi.set_bk_mode(dc, 1)
-    let font: u64 = 0
-    let font_size: i32 = 0
-    let old_font: u64 = 0
+    let pen = Pen { dc }
     for shape in shapes {
         match shape {
             .Fill { x, y, w, h, color } => {
@@ -29,31 +27,56 @@ pub fn present(hwnd: u64, background: u32, shapes: [draw.Shape]) needs { User, G
                 let _ = User.fill_rect(dc, Rect { left: x, top: y, right: x + w, bottom: y + h }, brush)
             }
             .Text { x, y, w, size, color, right, text } => {
-                if size != font_size {
-                    // Weight 400, default charset, greyscale antialiasing: ClearType fringes show on a see-through strip.
-                    let next = Gdi.create_font(-size, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, wide("Segoe UI"))
-                    let previous = Gdi.select(dc, next)
-                    if font == 0 { old_font = previous } else { let _ = Gdi.delete_object(font) }
-                    font = next
-                    font_size = size
-                }
-                let _ = Gdi.set_text_color(dc, colorref(color))
-                // TA_RIGHT measures from the right edge.
-                let _ = Gdi.set_text_align(dc, if right { 2 } else { 0 })
-                let units = std.utf16.utf8_to_utf16(text)
-                let clip = Rect { left: x, top: y, right: x + w, bottom: y + size * 2 }
-                // ETO_CLIPPED
-                let _ = Gdi.text_out(dc, if right { x + w } else { x }, y, 4, clip, units, units.len().to_u32(), 0)
+                pen.use_font(size, false)
+                pen.write(x, y, w, size, color, right, std.utf16.utf8_to_utf16(text))
+            }
+            .Icon { x, y, size, color, code } => {
+                pen.use_font(size, true)
+                pen.write(x, y, size, size, color, false, [code.to_u16()])
             }
         }
     }
     // SRCCOPY
     let _ = Gdi.bit_blt(screen, 0, 0, area.right, area.bottom, dc, 0, 0, 0x00CC0020)
-    if font != 0 {
-        let _ = Gdi.select(dc, old_font)
-        let _ = Gdi.delete_object(font)
-    }
+    pen.drop_font()
     let _ = Gdi.select(dc, old_bitmap)
     let _ = Gdi.delete_object(bitmap)
     let _ = Gdi.delete_dc(dc)
+}
+
+/// Writes with one font at a time.
+struct Pen {
+    dc: u64
+    font: u64 = 0
+    size: i32 = 0
+    icons: bool = false
+    /// The font the device context came with. It must be back before the context goes.
+    first: u64 = 0
+}
+
+fn Pen.use_font(mut p: Pen, size: i32, icons: bool) needs { Gdi } {
+    if p.font != 0 && size == p.size && icons == p.icons { return }
+    let face = if icons { "Segoe MDL2 Assets" } else { "Segoe UI" }
+    // Weight 400, default charset, greyscale antialiasing: ClearType fringes show on a see-through window.
+    let next = Gdi.create_font(-size, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, wide(face))
+    let previous = Gdi.select(p.dc, next)
+    if p.font == 0 { p.first = previous } else { let _ = Gdi.delete_object(p.font) }
+    p.font = next
+    p.size = size
+    p.icons = icons
+}
+
+fn Pen.write(p: Pen, x: i32, y: i32, w: i32, size: i32, color: u32, right: bool, units: [u16]) needs { Gdi } {
+    let _ = Gdi.set_text_color(p.dc, colorref(color))
+    // TA_RIGHT measures from the right edge.
+    let _ = Gdi.set_text_align(p.dc, if right { 2 } else { 0 })
+    let clip = Rect { left: x, top: y, right: x + w, bottom: y + size * 2 }
+    // ETO_CLIPPED
+    let _ = Gdi.text_out(p.dc, if right { x + w } else { x }, y, 4, clip, units, units.len().to_u32(), 0)
+}
+
+fn Pen.drop_font(p: Pen) needs { Gdi } {
+    if p.font == 0 { return }
+    let _ = Gdi.select(p.dc, p.first)
+    let _ = Gdi.delete_object(p.font)
 }

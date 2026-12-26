@@ -19,6 +19,11 @@ pub struct Decoder {
     pub channels: u32
 }
 
+/// A decoder that is not open yet.
+pub fn Decoder.closed() -> Decoder { Decoder { object: 0, rate: 0, channels: 0 } }
+
+pub fn Decoder.is_open(d: Decoder) -> bool { d.object != 0 }
+
 /// Call once on each thread that decodes, before `Decoder.open`.
 pub fn start() needs { Media } fails { SoundError } {
     // COINIT_MULTITHREADED
@@ -136,10 +141,7 @@ fn new_sample(bytes: u32, used: u32) -> u64 needs { Media, Call, std.Unsafe } fa
     sample
 }
 
-/// Forgets what it was playing, for a jump to another place.
-pub fn Decoder.reset(d: Decoder) needs { Call, std.Unsafe } {
-    // MFT_MESSAGE_COMMAND_FLUSH
-    let _ = Call.message(method(d.object, MESSAGE), d.object, 0, 0)
+pub fn Decoder.close(mut d: Decoder) needs { Call, std.Unsafe } {
+    release(d.object)
+    d.object = 0
 }
-
-pub fn Decoder.close(move d: Decoder) needs { Call, std.Unsafe } { release(d.object) }

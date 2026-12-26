@@ -16,7 +16,7 @@ pub struct OutputBuffer { pub stream: u32 = 0, pub sample: u64 = 0, pub status: 
 pub struct OutputInfo { pub flags: u32 = 0, pub bytes: u32 = 0, pub alignment: u32 = 0 }
 
 @target(os: "windows")
-pub extern service Media {
+pub shareable extern service Media {
     fn co_initialize(reserved: u64, mode: u32) -> i32 = "CoInitializeEx";
     fn co_create(class_id: Guid, outer: u64, context: u32, interface_id: Guid, mut object: u64) -> i32 = "CoCreateInstance";
     fn startup(version: u32, flags: u32) -> i32 = "MFStartup";
@@ -26,12 +26,11 @@ pub extern service Media {
 }
 
 /// Calls by address. `f` comes from `method`, and `me` is the object it belongs to.
-pub extern service Call {
+pub shareable extern service Call {
     @indirect fn plain(f: u64, me: u64) -> i32;
     @indirect fn number(f: u64, me: u64, n: u32) -> i32;
     @indirect fn object(f: u64, me: u64, other: u64) -> i32;
     @indirect fn object_out(f: u64, me: u64, mut other: u64) -> i32;
-    @indirect fn message(f: u64, me: u64, kind: u32, param: u64) -> i32;
     @indirect fn set_number(f: u64, me: u64, key: Guid, value: u32) -> i32;
     @indirect fn get_number(f: u64, me: u64, key: Guid, mut value: u32) -> i32;
     @indirect fn set_guid(f: u64, me: u64, key: Guid, value: Guid) -> i32;
@@ -58,7 +57,6 @@ pub const OUTPUT_INFO: u64 = 7
 pub const OUTPUT_TYPE: u64 = 14
 pub const SET_INPUT_TYPE: u64 = 15
 pub const SET_OUTPUT_TYPE: u64 = 16
-pub const MESSAGE: u64 = 23
 pub const INPUT: u64 = 24
 pub const OUTPUT: u64 = 25
 

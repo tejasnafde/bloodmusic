@@ -1,0 +1,391 @@
+/// The window, the tray icon, and the one event loop. All state lives here; the workers only send
+/// events.
+namespace player
+
+const NAME: str = "Bloodmusic"
+const SEARCH_TIMER: u64 = 1
+/// A search starts this long after the last key.
+const TYPING_MS: u32 = 300
+
+bundle Desktop = { winapi.Kernel, winapi.User, winapi.Gdi, winapi.Shell, winapi.Dwm, winapi.Registry, vault.Dpapi, std.Unsafe, std.sys.Env, std.sys.Fs }
+
+struct App {
+    window: u64
+    open: bool = false
+    /// When the window last closed itself, in milliseconds since boot.
+    left_at: u64 = 0
+    icon: u64 = 0
+    screen: Screen
+    signed_in: bool = false
+    /// The web page where the user allows the sign-in.
+    code_page: str = ""
+    /// Which playlist the `List` page waits for.
+    opening: str = ""
+    /// Whether the player worker has the current song, so it can be resumed.
+    loaded: bool = false
+    /// Songs in a row that could not be played.
+    failures: u32 = 0
+    has_media_keys: bool = false
+}
+
+pub fn main() -> u8 {
+    provide { std.Unsafe, winapi.Kernel, winapi.User, winapi.Gdi, winapi.Shell, winapi.Dwm, winapi.Registry, winapi.Callbacks, net.WinHttp, vault.Dpapi, sound.Media, sound.Wave, std.tasks.PoolTasks, std.sys.Host } { provide { sound.Call } {
+        if winapi.is_running(NAME) { return 0 }
+        if !winapi.register(NAME) { return 2 }
+        let window = winapi.open(NAME, NAME, winapi.EX_PANEL)
+        let session = net.start(NAME)
+        if window == 0 || session == 0 { return 3 }
+        let asks = std.sync.Channel.new<Ask>(0)
+        let orders = std.sync.Channel.new<Play>(0)
+        let events = std.sync.Channel.new<Event>(0)
+        let login = load_login()
+        provide { youtube.Web.Real(session) } {
+            scope {
+                let asking = fork { answer_questions(asks, events, window, login) }
+                let playing = fork { play_songs(orders, events, window, session) }
+                run(window, login != "", asks, orders, events)
+                asks.close()
+                orders.close()
+                std.tasks.Task.join_ok(move asking)
+                std.tasks.Task.join_ok(move playing)
+            }
+        }
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move orders)
+        std.sync.Channel.release(move events)
+        let _ = net.WinHttp.close(session)
+        0
+    } }
+}
+
+fn run(window: u64, signed_in: bool, asks: std.sync.Channel<Ask>, orders: std.sync.Channel<Play>, events: std.sync.Channel<Event>) needs { Desktop } {
+    // DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND
+    let round: u32 = 2
+    let _ = winapi.Dwm.set_attribute(window, 33, mut round, 4)
+    let explorer_restarted = winapi.User.register_message(winapi.wide("TaskbarCreated"))
+    let app = App { window, screen: Screen.new(), signed_in }
+    let side = draw.px(16, winapi.User.dpi_for_window(window)).to_u32()
+    app.icon = winapi.icon_from_pixels(draw.bar_icon(side.to_u64(), [550, 1000, 750], [RED, RED, RED], 0), side)
+    app.show_icon(winapi.NIM_ADD)
+    let _ = orders.try_send(.Volume { level: app.screen.volume })
+
+    let msg = winapi.Msg {}
+    while winapi.User.get_message(mut msg, 0, 0, 0) > 0 {
+        let kind = msg.message
+        if kind == winapi.WM_WAKE {
+            while events.try_recv() is .Ok(event) { app.handle(event, asks, orders) }
+            app.redraw()
+        } else if kind == winapi.WM_TRAY {
+            let event = msg.lparam.to_u64().to_u32()
+            if event == winapi.WM_LBUTTONUP { app.toggle_window() }
+            if event == winapi.WM_RBUTTONUP { app.menu(asks, orders) }
+        } else if kind == winapi.WM_HOTKEY {
+            if msg.wparam == 1 { app.act(.Toggle, asks, orders) }
+            if msg.wparam == 2 { app.act(.Next, asks, orders) }
+            if msg.wparam == 3 { app.act(.Previous, asks, orders) }
+        } else if kind == winapi.WM_LBUTTONDOWN {
+            let dpi = winapi.User.dpi_for_window(window).to_i32()
+            let (x, y) = winapi.mouse_at(msg.lparam)
+            app.act(app.screen.click(x * 96 / dpi, y * 96 / dpi), asks, orders)
+        } else if kind == winapi.WM_MOUSEWHEEL {
+            app.screen.scroll_by(-winapi.wheel(msg.wparam))
+            app.redraw()
+        } else if kind == winapi.WM_KEYDOWN {
+            // This posts the typed character as WM_CHAR.
+            let _ = winapi.User.translate_message(msg)
+        } else if kind == winapi.WM_CHAR {
+            app.type_key(msg.wparam.to_u16(), asks, orders)
+        } else if kind == winapi.WM_TIMER {
+            let _ = winapi.User.kill_timer(window, SEARCH_TIMER)
+            app.search(asks)
+        } else if kind == winapi.RELAY + winapi.WM_PAINT {
+            app.redraw()
+        } else if kind == winapi.RELAY + winapi.WM_ACTIVATE && msg.wparam & 0xFFFF == 0 {
+            if app.open {
+                app.close_window()
+                app.left_at = winapi.Kernel.tick_count()
+            }
+        } else if kind == winapi.RELAY + winapi.WM_CLOSE {
+            // Alt+F4 closes the open window. When it is hidden, Windows or a script asks the app to quit.
+            if app.open { app.close_window() } else { winapi.User.post_quit(0) }
+        } else if kind == winapi.WM_REGISTERED && msg.wparam == explorer_restarted.to_u64() {
+            app.show_icon(winapi.NIM_ADD)
+        } else {
+            let _ = winapi.User.dispatch_message(msg)
+        }
+    }
+    app.show_icon(winapi.NIM_DELETE)
+    let _ = winapi.User.destroy_icon(app.icon)
+}
+
+/// Starts the current song of the queue, and asks for more songs when few are left.
+fn App.start(mut a: App, asks: std.sync.Channel<Ask>, orders: std.sync.Channel<Play>) needs { Desktop } {
+    a.screen.position_ms = 0
+    a.screen.length_ms = 0
+    a.screen.note = ""
+    if a.screen.queue.current() is .Some(t) {
+        let _ = orders.try_send(.Song { id: t.id.clone() })
+        a.loaded = true
+        a.screen.playing = true
+    }
+    if !a.has_media_keys {
+        a.has_media_keys = true
+        winapi.take_media_keys(a.window)
+    }
+    a.ask_for_more(asks)
+    a.show_icon(winapi.NIM_MODIFY)
+}
+
+fn App.ask_for_more(a: App, asks: std.sync.Channel<Ask>) {
+    let tracks = a.screen.queue.tracks.len()
+    if a.screen.queue.runs_low() { let _ = asks.try_send(.Radio { id: a.screen.queue.tracks[tracks - 1].id.clone() }) }
+}
+
+/// Nothing is left to play.
+fn App.rest(mut a: App, orders: std.sync.Channel<Play>) {
+    let _ = orders.try_send(.Stop)
+    a.loaded = false
+    a.screen.playing = false
+    a.screen.position_ms = 0
+}
+
+fn App.act(mut a: App, action: Action, asks: std.sync.Channel<Ask>, orders: std.sync.Channel<Play>) needs { Desktop } {
+    match action {
+        .Nothing => return
+        .Row { index } => a.choose(index, asks, orders)
+        .Library => a.library(asks)
+        .Toggle => {
+            if !a.loaded {
+                a.start(asks, orders)
+            } else {
+                a.screen.playing = !a.screen.playing
+                let _ = orders.try_send(if a.screen.playing { Play.Resume } else { Play.Pause })
+            }
+        }
+        .Next => {
+            a.failures = 0
+            if a.screen.queue.next() { a.start(asks, orders) }
+        }
+        .Previous => {
+            a.failures = 0
+            a.screen.queue.previous(a.screen.position_ms)
+            a.start(asks, orders)
+        }
+        .Shuffle => {
+            let dice = std.rand.seeded(winapi.Kernel.tick_count())
+            a.screen.queue.shuffle() { n => dice.below(n) }
+            if a.screen.page == .Queue { a.screen.go(.Queue) }
+        }
+        .Repeat => {
+            a.screen.queue.repeat = a.screen.queue.repeat.after()
+            a.ask_for_more(asks)
+        }
+        .Seek { permille } => {
+            if !a.loaded || a.screen.length_ms == 0 { return }
+            a.screen.position_ms = a.screen.length_ms * permille.to_u64() / 1000
+            a.screen.playing = true
+            let _ = orders.try_send(.Seek { ms: a.screen.position_ms })
+        }
+        .Volume { level } => {
+            a.screen.volume = level
+            let _ = orders.try_send(.Volume { level })
+        }
+    }
+    a.redraw()
+}
+
+/// A click on a row. A found song starts a radio, a playlist goes on with its next song.
+fn App.choose(mut a: App, index: u64, asks: std.sync.Channel<Ask>, orders: std.sync.Channel<Play>) needs { Desktop } {
+    a.failures = 0
+    match a.screen.page {
+        .Queue => { a.screen.queue.at = index }
+        .Lists => {
+            let id = a.screen.lists[index].id.clone()
+            if id == "" { return }
+            if id == a.code_page {
+                winapi.browse(id)
+                return
+            }
+            a.screen.shown = []
+            a.screen.go(.List)
+            a.screen.note = "Loading"
+            a.opening = id.clone()
+            let _ = asks.try_send(.Playlist { id })
+            return
+        }
+        .Search => {
+            a.screen.queue.fill([a.screen.shown[index].clone()], 0)
+            a.screen.query = ""
+            a.screen.go(.Queue)
+        }
+        .List => {
+            a.screen.queue.fill(a.screen.shown.clone(), index)
+            a.screen.go(.Queue)
+        }
+    }
+    a.start(asks, orders)
+}
+
+/// The button at the top left: to the playlists, or one page back.
+fn App.library(mut a: App, asks: std.sync.Channel<Ask>) {
+    a.screen.query = ""
+    if a.screen.page == .List {
+        a.screen.go(.Lists)
+        return
+    }
+    if a.screen.page == .Lists {
+        a.screen.go(.Queue)
+        return
+    }
+    a.screen.go(.Lists)
+    if a.screen.lists.len() == 0 { a.screen.note = if a.signed_in { "Loading" } else { "Asking YouTube for a code" } }
+    if a.signed_in {
+        let _ = asks.try_send(.Library)
+    } else {
+        a.screen.lists = []
+        let _ = asks.try_send(.SignIn)
+    }
+}
+
+fn App.type_key(mut a: App, unit: u16, asks: std.sync.Channel<Ask>, orders: std.sync.Channel<Play>) needs { Desktop } {
+    // Escape clears the words first, and closes the window when there are none.
+    if unit == 27 {
+        if a.screen.query == "" {
+            a.close_window()
+            return
+        }
+        a.screen.query = ""
+    } else if unit == 13 {
+        if a.screen.page == .Search && a.screen.shown.len() > 0 { a.choose(0, asks, orders) }
+    } else if a.screen.typed(unit) && a.screen.query != "" {
+        let _ = winapi.User.set_timer(a.window, SEARCH_TIMER, TYPING_MS, 0, 50)
+        a.redraw()
+        return
+    }
+    if a.screen.query == "" && a.screen.page == .Search { a.screen.go(.Queue) }
+    a.redraw()
+}
+
+fn App.search(a: App, asks: std.sync.Channel<Ask>) {
+    if a.screen.query != "" { let _ = asks.try_send(.Search { query: a.screen.query.clone() }) }
+}
+
+fn App.handle(mut a: App, event: Event, asks: std.sync.Channel<Ask>, orders: std.sync.Channel<Play>) needs { Desktop } {
+    match event {
+        .Found { query, tracks } => {
+            // The words may have changed while YouTube searched.
+            if query != a.screen.query { return }
+            a.screen.shown = tracks.clone()
+            a.screen.go(.Search)
+        }
+        .Similar { id, tracks } => {
+            let n = a.screen.queue.tracks.len()
+            if n > 0 && a.screen.queue.tracks[n - 1].id == id { a.screen.queue.extend(tracks) }
+        }
+        .Lists { lists } => {
+            a.screen.lists = lists.clone()
+            if a.screen.page == .Lists { a.screen.note = "" }
+        }
+        .Opened { id, tracks } => {
+            if id != a.opening || a.screen.page != .List { return }
+            a.screen.shown = tracks.clone()
+            a.screen.note = ""
+        }
+        .Code { shown, page } => {
+            if a.screen.page != .Lists { return }
+            a.code_page = page.clone()
+            a.screen.lists = [youtube.Playlist { id: "", title: "Allow this code in your browser" }, youtube.Playlist { id: page.clone(), title: shown.clone() }]
+            winapi.browse(page)
+        }
+        .Account { login } => {
+            save_login(login)
+            let signed_in = login != ""
+            a.signed_in = signed_in
+            a.code_page = ""
+            a.screen.lists = []
+            if a.screen.page == .Lists && signed_in {
+                a.screen.note = "Loading"
+                let _ = asks.try_send(.Library)
+            }
+            if !signed_in && (a.screen.page == .Lists || a.screen.page == .List) { a.screen.go(.Queue) }
+        }
+        .Trouble { text } => { a.screen.note = text.clone() }
+        .Started { id, ms } => {
+            if !a.is_current(id) { return }
+            a.screen.length_ms = ms
+            a.failures = 0
+        }
+        .Position { id, ms } => { if a.is_current(id) { a.screen.position_ms = ms } }
+        .Ended { id } => {
+            if !a.is_current(id) { return }
+            if a.screen.queue.ended() { a.start(asks, orders) } else { a.rest(orders) }
+        }
+        .Failed { id, text } => {
+            if !a.is_current(id) { return }
+            a.failures += 1
+            // One bad song is skipped. Three in a row mean that something else is wrong.
+            if a.failures < 3 && a.screen.queue.next() { a.start(asks, orders) } else { a.rest(orders) }
+            a.screen.note = text.clone()
+        }
+    }
+}
+
+fn App.is_current(a: App, id: str) -> bool {
+    if a.screen.queue.current() is .Some(t) { t.id == id } else { false }
+}
+
+fn App.redraw(a: App) needs { winapi.User, winapi.Gdi } {
+    if a.open { winapi.present(a.window, BACK, a.screen.paint(winapi.User.dpi_for_window(a.window))) }
+}
+
+fn App.toggle_window(mut a: App) needs { winapi.Kernel, winapi.User, winapi.Gdi } {
+    // The click that opens the menu or this toggle first takes the keyboard from the window, which
+    // closes it. Without this, the same click would open it again.
+    if winapi.Kernel.tick_count() - a.left_at < 300 { return }
+    if a.open {
+        a.close_window()
+        return
+    }
+    let .Some(slot) = winapi.taskbar_slot() else { return }
+    let dpi = winapi.User.dpi_for_window(a.window)
+    let w = draw.px(WIDTH, dpi)
+    let h = draw.px(HEIGHT, dpi)
+    let gap = draw.px(12, dpi)
+    // Above a bottom taskbar, below a top one.
+    let y = if slot.top >= h + gap { slot.top - h - gap } else { slot.top + slot.height + gap }
+    let _ = winapi.User.set_window_pos(a.window, winapi.TOPMOST, slot.right - w, y, w, h, winapi.SHOW_QUIETLY)
+    // Taking the keyboard lets the user type at once, and makes a click elsewhere close the window.
+    let _ = winapi.User.set_foreground(a.window)
+    a.open = true
+    a.redraw()
+}
+
+fn App.close_window(mut a: App) needs { winapi.User } {
+    let _ = winapi.User.show_window(a.window, 0)
+    a.open = false
+}
+
+fn App.menu(mut a: App, asks: std.sync.Channel<Ask>, orders: std.sync.Channel<Play>) needs { Desktop } {
+    let starts = winapi.starts_with_windows(NAME)
+    let items = [
+        winapi.MenuItem { label: if a.screen.playing { "Pause" } else { "Play" } },
+        winapi.MenuItem { label: "Next" },
+        winapi.MenuItem { label: "Start with Windows", checked: starts },
+        winapi.MenuItem { label: "Quit" },
+        winapi.MenuItem { label: "Sign out" },
+    ]
+    let count: u64 = if a.signed_in { 5 } else { 4 }
+    match winapi.choose(a.window, items[0..count]) {
+        1 => a.act(.Toggle, asks, orders)
+        2 => a.act(.Next, asks, orders)
+        3 => winapi.set_starts_with_windows(NAME, !starts)
+        4 => winapi.User.post_quit(0)
+        5 => { let _ = asks.try_send(.SignOut) }
+        _ => {}
+    }
+}
+
+fn App.show_icon(a: App, action: u32) needs { winapi.Shell } {
+    let tip = if a.screen.queue.current() is .Some(t) { "${t.title} - ${t.artist}" } else { NAME }
+    let _ = winapi.Shell.notify_icon(action, winapi.tray_data(a.window, a.icon, tip))
+}

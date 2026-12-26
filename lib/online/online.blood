@@ -1,0 +1,11 @@
+/// Lets `youtube` ask the real YouTube.
+namespace online
+
+layer youtube.Web.Real(session: u64): youtube.Web needs { net.WinHttp } {
+    fn post(url: str, headers: str, body: str) -> str fails { youtube.NoAnswer } {
+        try { std.text.from_utf8_lossy(net.post(session, url, headers, body)?.body) } catch { net.Offline { .. } => fail youtube.NoAnswer {} }
+    }
+    fn get(url: str, headers: str) -> str fails { youtube.NoAnswer } {
+        try { std.text.from_utf8_lossy(net.get(session, url, headers)?.body) } catch { net.Offline { .. } => fail youtube.NoAnswer {} }
+    }
+}

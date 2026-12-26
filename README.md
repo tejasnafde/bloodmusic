@@ -3,7 +3,8 @@
 A small YouTube Music player for Windows 11, written in [Blood](https://blood-lang.org). It will
 live in the tray: search, play, and your own library after you sign in.
 
-**There is no player to use yet.** These parts exist:
+**Early work.** The app builds and runs in Windows CI, but nobody has listened to a song with it yet,
+or signed in with a real account.
 
 | Part | State |
 |---|---|
@@ -11,8 +12,9 @@ live in the tray: search, play, and your own library after you sign in.
 | Splitting a stream into AAC frames | Tested |
 | Decoding AAC with the decoder in Windows | Written; Windows CI decodes a test tone |
 | Asking YouTube, and signing in the way a TV does | Tested against a pretend YouTube. Never run with a real account |
-| HTTPS, the encrypted store for the sign-in, sound output | Written; Windows CI tries them |
-| Window, queue, media keys | Not written |
+| HTTPS and the encrypted store for the sign-in | Windows CI runs them |
+| Window, search, queue | Windows CI types a search and picks a song |
+| Sound output, media keys, playlists | Written, never tried. A cloud computer has no speaker, and YouTube refuses it the sound |
 
 ## Good to know
 

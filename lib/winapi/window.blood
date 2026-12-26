@@ -11,12 +11,20 @@ pub const WM_CLOSE: u32 = 0x0010
 pub const WM_SETTINGCHANGE: u32 = 0x001A
 pub const WM_DISPLAYCHANGE: u32 = 0x007E
 pub const WM_CONTEXTMENU: u32 = 0x007B
+pub const WM_KEYDOWN: u32 = 0x0100
+pub const WM_CHAR: u32 = 0x0102
+pub const WM_MOUSEMOVE: u32 = 0x0200
+pub const WM_LBUTTONDOWN: u32 = 0x0201
+pub const WM_MOUSEWHEEL: u32 = 0x020A
+pub const WM_HOTKEY: u32 = 0x0312
 pub const WM_TIMER: u32 = 0x0113
 pub const WM_LBUTTONUP: u32 = 0x0202
 pub const WM_RBUTTONUP: u32 = 0x0205
 pub const WM_DPICHANGED: u32 = 0x02E0
 /// The tray icon's own message, in the `WM_APP` range.
 pub const WM_TRAY: u32 = 0x8001
+/// For the app's own threads, to wake its message loop.
+pub const WM_WAKE: u32 = 0x8003
 /// Added to a relayed message. `0x8400 + 0x02E0` stays below `0xC000`, where registered messages start.
 pub const RELAY: u32 = 0x8400
 /// Registered messages, such as "TaskbarCreated", are relayed as this with the message in `wparam`.
@@ -112,3 +120,27 @@ pub fn taskbar_slot() -> Option<TaskbarSlot> needs { User } {
     if outer.right - outer.left < outer.bottom - outer.top { return .None }
     .Some(TaskbarSlot { right: inner.left, top: outer.top, height: outer.bottom - outer.top })
 }
+
+/// Opens a web page in the user's browser. Only for `https://` addresses.
+pub fn browse(url: str) needs { Shell } {
+    // SW_SHOWNORMAL
+    if url.starts_with("https://") { let _ = Shell.execute(0, 0, wide(url), 0, 0, 1) }
+}
+
+/// Takes the play, next and previous keys of the keyboard. They arrive as `WM_HOTKEY` with
+/// `wparam` 1, 2 and 3. Another player may already have them.
+pub fn take_media_keys(hwnd: u64) needs { User } {
+    // VK_MEDIA_PLAY_PAUSE, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PREV_TRACK, with MOD_NOREPEAT.
+    let _ = User.register_hot_key(hwnd, 1, 0x4000, 0xB3)
+    let _ = User.register_hot_key(hwnd, 2, 0x4000, 0xB0)
+    let _ = User.register_hot_key(hwnd, 3, 0x4000, 0xB1)
+}
+
+/// The position in a mouse message's `lparam`.
+pub fn mouse_at(lparam: i64) -> (i32, i32) {
+    let bits = lparam.to_u64()
+    ((bits & 0xFFFF).to_u16().to_i16().to_i32(), (bits >> 16 & 0xFFFF).to_u16().to_i16().to_i32())
+}
+
+/// How many notches a `WM_MOUSEWHEEL` turned, in 120ths. Up is positive.
+pub fn wheel(wparam: u64) -> i32 { (wparam >> 16 & 0xFFFF).to_u16().to_i16().to_i32() }

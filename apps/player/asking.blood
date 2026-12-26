@@ -1,0 +1,76 @@
+/// The worker that asks YouTube, so the window never waits for the network.
+namespace player
+
+const SECOND: u64 = 1_000_000_000
+
+/// Waits for a question, but only `wait_s` seconds when there is a code to ask about. `.None` when
+/// that time is over. Fails when the window is gone.
+fn next_question(asks: std.sync.Channel<Ask>, has_code: bool, wait_s: u64) -> Option<Ask> fails { std.sync.ChannelClosed } {
+    if !has_code { return .Some(asks.recv()?) }
+    match asks.recv_timeout(wait_s * SECOND) {
+        .Ok(ask) => { return .Some(ask.clone()) }
+        .Err(.Closed) => { fail std.sync.ChannelClosed {} }
+        .Err(.Timeout) => {}
+    }
+    .None
+}
+
+/// Answers questions until `asks` closes. `login` is the saved sign-in, or "".
+fn answer_questions(asks: std.sync.Channel<Ask>, events: std.sync.Channel<Event>, window: u64, login: str) needs { youtube.Web, winapi.Kernel, winapi.User, std.sys.Random } {
+    let c = youtube.Client.new(login.clone())
+    let saved = login.clone()
+    // The code that the user is being asked to allow.
+    let code: Option<youtube.Code> = .None
+    let wait_s: u64 = 0
+    while true {
+        let ask = next_question(asks, code is .Some(_), wait_s) ?? return
+        let now = winapi.Kernel.tick_count()
+        if ask is .Some(question) {
+            // Any other question means the user gave up on signing in.
+            code = .None
+            try { answer(mut c, question, mut code, now, events, window)? } catch {
+                youtube.NoAnswer {} => tell(events, window, .Trouble { text: "No connection to YouTube" })
+            }
+            if code is .Some(new) { wait_s = new.wait_s }
+        } else if code is .Some(waiting) {
+            match c.account.check(waiting, now) ?? .NotYet {
+                .NotYet => {}
+                .Slower => { wait_s += 5 }
+                .Yes => { code = .None }
+                .No => {
+                    code = .None
+                    tell(events, window, .Trouble { text: "YouTube did not allow the sign-in" })
+                }
+            }
+        }
+        if c.account.login != saved {
+            saved = c.account.login.clone()
+            tell(events, window, .Account { login: saved.clone() })
+        }
+    }
+}
+
+fn answer(mut c: youtube.Client, ask: Ask, mut code: Option<youtube.Code>, now: u64, events: std.sync.Channel<Event>, window: u64) needs { youtube.Web, winapi.User, std.sys.Random } fails { youtube.NoAnswer } {
+    let event = match ask {
+        .Search { query } => Event.Found { query: query.clone(), tracks: c.search(query)? }
+        .Radio { id } => Event.Similar { id: id.clone(), tracks: c.radio(id)? }
+        .Library => Event.Lists { lists: c.library(now)? }
+        .Playlist { id } => Event.Opened { id: id.clone(), tracks: c.playlist(id, now)? }
+        .SignOut => {
+            c.account.sign_out()
+            return
+        }
+        .SignIn => {
+            let device = std.Uuid.v4() ?? return
+            match c.account.start(device.text())? {
+                .None => Event.Trouble { text: "YouTube changed how signing in works" }
+                .Some(new) => {
+                    let event = Event.Code { shown: new.shown.clone(), page: new.page.clone() }
+                    code = .Some(new)
+                    event
+                }
+            }
+        }
+    }
+    tell(events, window, move event)
+}
