@@ -95,7 +95,8 @@ fn run(window: u64, signed_in: bool, asks: std.sync.Channel<Ask>, orders: std.sy
             let _ = winapi.User.translate_message(msg)
         } else if kind == winapi.WM_CHAR {
             app.type_key(msg.wparam.to_u16(), asks, orders)
-        } else if kind == winapi.WM_TIMER {
+        } else if kind == winapi.WM_TIMER && msg.hwnd == window && msg.wparam == SEARCH_TIMER {
+            // Windows' own hidden windows on this thread have timers too.
             let _ = winapi.User.kill_timer(window, SEARCH_TIMER)
             app.search(asks)
         } else if kind == winapi.RELAY + winapi.WM_PAINT {

@@ -72,10 +72,13 @@ Start-Sleep 6
 Save-Picture 'search'
 # Enter picks the first song.
 Send 0x0102 13
-foreach ($ms in 300, 700, 1000, 2000) { Start-Sleep -Milliseconds $ms; Save-Picture "after-$ms" }
-Start-Sleep 6
+Start-Sleep 10
 Save-Picture 'queue'
+$settled = Measure-App
+Start-Sleep 10
 $used = Measure-App
+$usedPercent = ($used.CpuMs - $settled.CpuMs) / 100
+Write-Host ('smoke: {0:N3}% of one core once the search is over' -f $usedPercent)
 Write-Host "smoke: after a search and a song $($used.PrivateMB) MB private"
 $before, $idle, $used | Format-Table | Out-String | Write-Host
 
@@ -87,5 +90,6 @@ if (-not $app.WaitForExit(20000)) { $app.Kill(); throw 'smoke: the player did no
 if ($app.ExitCode -ne 0) { throw "The player quit with code $($app.ExitCode)" }
 if ($idle.PrivateMB -gt 25) { throw "Idle memory is $($idle.PrivateMB) MB; the limit is 25" }
 if ($cpuPercent -gt 0.5) { throw 'Idle CPU is above 0.5% of one core' }
+if ($usedPercent -gt 0.5) { throw 'The player stays busy after a search' }
 if ($used.Gdi - $before.Gdi -gt 4) { throw 'The player leaks GDI objects' }
 Write-Host 'smoke: ok'
