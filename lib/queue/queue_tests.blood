@@ -67,6 +67,6 @@ test "more songs join without repeats" {
 test "a shuffle keeps what has played and what plays" {
     let q = Queue.new()
     q.fill(songs(["a", "b", "c", "d", "e"]), 1)
-    q.shuffle() { n => 0 }
+    q.shuffle() { _ => 0 }
     assert order(q) == "abdec"
 }

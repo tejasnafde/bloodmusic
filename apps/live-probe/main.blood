@@ -34,6 +34,8 @@ fn ask(session: u64) -> u8 needs { std.sys.Stdio, youtube.Web, Windows } fails {
     } }
     say("search found ${found.len()} songs")?
     if found.len() == 0 { return 3 }
+    let similar = c.radio(found[0].id) ?? []
+    say("YouTube names ${similar.len()} songs like the first one")?
     let given = c.sound(found[0].id) ?? .Err("no answer")
     match given {
         .Err(reason) => say("no sound: $reason")?

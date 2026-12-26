@@ -30,8 +30,10 @@ struct Deck {
 
 /// Follows orders until `orders` closes.
 fn play_songs(orders: std.sync.Channel<Play>, events: std.sync.Channel<Event>, window: u64, session: u64) needs { youtube.Web, Audio } {
-    // Without Media Foundation every song fails with a message, and the window still works.
-    let _ = try sound.start()
+    try { sound.start()? } catch {
+        // Every song will then fail with its own message, but searching still works.
+        sound.SoundError { step, code } => tell(events, window, .Trouble { text: "Windows has no sound decoder ($step, $code)" })
+    }
     let d = Deck { client: youtube.Client.new(""), session, pieces: [], decoder: sound.Decoder.closed(), speaker: sound.Speaker.closed() }
     while true {
         if d.id == "" || d.paused {
