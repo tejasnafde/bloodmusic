@@ -1,0 +1,55 @@
+/// Finds the sound of a song. YouTube gives it as a list of short pieces (HLS).
+namespace youtube
+
+/// The address of the list of formats in a `player` answer, or why there is none.
+pub fn stream_list(answer: std.json.Value) -> Result<str, str> {
+    let address = text_at(answer, "streamingData.hlsManifestUrl")
+    if address != "" { return .Ok(address) }
+    let reason = text_at(answer, "playabilityStatus.reason")
+    .Err(if reason != "" { reason } else { "YouTube gave no sound for this song" })
+}
+
+/// The address of the sound-only list among the formats: the better one, else the smaller one.
+pub fn sound_list(formats: str) -> Option<str> {
+    for kind in ["/itag/234/", "/itag/233/"] {
+        for line in formats.split("\n") {
+            if !line.contains("TYPE=AUDIO") || !line.contains(kind) { continue }
+            let from = line.find("URI=\"") ?? continue
+            let rest = line[from + 5..line.len()]
+            let end = rest.find("\"") ?? continue
+            return .Some(rest[0..end].clone())
+        }
+    }
+    .None
+}
+
+/// One piece of a song.
+@derive(Eq, Show)
+pub struct Piece { pub url: str, pub ms: u64 }
+
+pub fn pieces(list: str) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let ms: u64 = 0
+    for raw in list.split("\n") {
+        let line = raw.trim()
+        if line.starts_with("#EXTINF:") {
+            let rest = line[8..line.len()]
+            let end = rest.find(",") ?? rest.len()
+            let seconds = std.num.parse_f64(rest[0..end]) ?? 0.0
+            ms = (seconds * 1000.0).to_u64()
+        } else if line.starts_with("https://") {
+            out.push(Piece { url: line.clone(), ms })
+        }
+    }
+    out
+}
+
+/// The piece that plays at `ms`, and how far into it. The last piece when `ms` is past the end.
+pub fn piece_at(pieces: [Piece], ms: u64) -> (u64, u64) {
+    let start: u64 = 0
+    for i in 0..pieces.len() {
+        if ms < start + pieces[i].ms { return (i, ms - start) }
+        start += pieces[i].ms
+    }
+    (std.num.max(pieces.len(), 1) - 1, 0)
+}

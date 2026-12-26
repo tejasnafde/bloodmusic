@@ -1,0 +1,150 @@
+/// Reads songs and playlists out of YouTube's answers.
+///
+/// The answers describe a page, not data, and their nesting changes often. So this looks for the
+/// few objects that stand for a row, wherever they are, instead of following a fixed path.
+/// The rules come from busic (MIT), see THIRD-PARTY.md.
+namespace youtube
+
+@derive(Eq, Show)
+pub struct Track { pub id: str, pub title: str, pub artist: str }
+
+/// One line in the list of playlists. A heading has an empty `id`.
+@derive(Eq, Show)
+pub struct Playlist { pub id: str, pub title: str }
+
+/// Every value stored under `key` inside `node`. A match is not searched further.
+fn find(node: std.json.Value, key: str) -> Vec<view std.json.Value> {
+    let out: Vec<view std.json.Value> = []
+    match node {
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                if keys[i] == key {
+                    let hit: view std.json.Value = values[i]
+                    out.push(hit)
+                } else {
+                    for found in find(values[i], key) {
+                        let hit: view std.json.Value = found
+                        out.push(hit)
+                    }
+                }
+            }
+        }
+        .List { items } => {
+            for i in 0..items.len() {
+                for found in find(items[i], key) {
+                        let hit: view std.json.Value = found
+                        out.push(hit)
+                    }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// The value at a path of keys, such as `a.b.c`.
+fn at(node: std.json.Value, path: str) -> Option<view std.json.Value> {
+    let here: view std.json.Value = node
+    for key in path.split(".") {
+        let .Some(next) = here.get_view(key) else { return .None }
+        here = next
+    }
+    .Some(here)
+}
+
+fn text_at(node: std.json.Value, path: str) -> str {
+    if at(node, path) is .Some(v) { v.as_str() ?? "" } else { "" }
+}
+
+/// The words YouTube shows for `node`: its first list of runs, joined, or its simple text.
+fn words(node: std.json.Value) -> str {
+    let lists = find(node, "runs")
+    if lists.len() == 0 {
+        let simple = find(node, "simpleText")
+        return if simple.len() > 0 { simple[0].as_str() ?? "" } else { "" }
+    }
+    let out = ""
+    for i in 0..lists[0].len() {
+        if lists[0].at_view(i) is .Some(run) { out.push(text_at(run, "text")) }
+    }
+    out
+}
+
+fn track(id: str, title: str, byline: str) -> Track {
+    // "Artist • Album • 3:20": only the artist is shown.
+    let end = byline.find(" • ") ?? byline.len()
+    Track { id: id.clone(), title: title.clone(), artist: byline[0..end].clone() }
+}
+
+/// The songs of a search, a playlist or a radio, in page order.
+pub fn tracks(answer: std.json.Value) -> Vec<Track> {
+    let out: Vec<Track> = []
+    for row in find(answer, "musicResponsiveListItemRenderer") {
+        let id = text_at(row, "playlistItemData.videoId")
+        let .Some(columns) = row.get_view("flexColumns") else { continue }
+        if id == "" || columns.len() < 2 { continue }
+        if columns.at_view(0) is .Some(title) {
+            if columns.at_view(1) is .Some(byline) { out.push(track(id, words(title), words(byline))) }
+        }
+    }
+    // What a TV gets, which is what a signed-in Bloodmusic is.
+    for tile in find(answer, "tileRenderer") {
+        let id = text_at(tile, "onSelectCommand.watchEndpoint.videoId")
+        if id != "" { out.push(track(id, tile_title(tile), tile_byline(tile))) }
+    }
+    for row in find(answer, "playlistPanelVideoRenderer") {
+        let id = text_at(row, "videoId")
+        // A radio lists a song twice when it has both a recording and a video.
+        if id == "" || holds(out, id) { continue }
+        let title = if row.get_view("title") is .Some(v) { words(v) } else { "" }
+        let byline = if row.get_view("longBylineText") is .Some(v) { words(v) } else { "" }
+        out.push(track(id, title, byline))
+    }
+    out
+}
+
+fn holds(tracks: [Track], id: str) -> bool {
+    for t in tracks { if t.id == id { return true } }
+    false
+}
+
+fn tile_title(tile: std.json.Value) -> str {
+    if at(tile, "metadata.tileMetadataRenderer.title") is .Some(v) { words(v) } else { "" }
+}
+
+fn tile_byline(tile: std.json.Value) -> str {
+    let .Some(lines) = at(tile, "metadata.tileMetadataRenderer.lines") else { return "" }
+    if lines.at_view(0) is .Some(first) { words(first) } else { "" }
+}
+
+/// The playlists, albums and mixes on a page. A mix that exists only as a radio gets the id
+/// "MIX VIDEO", as it needs both to open.
+pub fn playlists(answer: std.json.Value) -> Vec<Playlist> {
+    let out: Vec<Playlist> = []
+    for tile in find(answer, "tileRenderer") {
+        if text_at(tile, "contentType") != "TILE_CONTENT_TYPE_PLAYLIST" { continue }
+        let id = text_at(tile, "onSelectCommand.browseEndpoint.browseId")
+        if id == "" {
+            let mix = text_at(tile, "onSelectCommand.watchEndpoint.playlistId")
+            let video = text_at(tile, "onSelectCommand.watchEndpoint.videoId")
+            if mix == "" || video == "" { continue }
+            id = "$mix $video"
+        }
+        out.push(Playlist { id: move id, title: tile_title(tile) })
+    }
+    out
+}
+
+/// The link to a page's next part, or "" on the last one. The shelves inside a page have such links
+/// too, so only the page's own containers count.
+pub fn next_page(answer: std.json.Value) -> str {
+    for key in ["sectionListRenderer", "sectionListContinuation", "playlistVideoListRenderer", "playlistVideoListContinuation"] {
+        for part in find(answer, key) {
+            let .Some(links) = part.get_view("continuations") else { continue }
+            let .Some(first) = links.at_view(0) else { continue }
+            let link = text_at(first, "nextContinuationData.continuation")
+            if link != "" { return link }
+        }
+    }
+    ""
+}

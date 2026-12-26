@@ -1,0 +1,5 @@
+/// The questions Bloodmusic asks YouTube Music, and how it reads the answers. No network access.
+Package {
+    name: "youtube"
+    caps: []
+}

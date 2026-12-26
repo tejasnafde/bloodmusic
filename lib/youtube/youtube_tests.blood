@@ -1,0 +1,61 @@
+namespace youtube
+
+fn json(text: str) -> std.json.Value fails { std.json.Bad } { std.json.Value.parse(text)? }
+
+test "search rows become songs" {
+    let answer = json(r#"{"a":[{"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"abc"},"flexColumns":[
+        {"x":{"text":{"runs":[{"text":"One "},{"text":"Song"}]}}},
+        {"x":{"text":{"runs":[{"text":"Somebody"},{"text":" • "},{"text":"Album"},{"text":" • "},{"text":"3:20"}]}}}]}},
+        {"musicResponsiveListItemRenderer":{"flexColumns":[{},{}]}}]}"#)?
+    assert tracks(answer) == [Track { id: "abc", title: "One Song", artist: "Somebody" }]
+}
+
+test "TV tiles become songs and playlists" {
+    let answer = json(r#"{"items":[
+        {"tileRenderer":{"onSelectCommand":{"watchEndpoint":{"videoId":"v1"}},"metadata":{"tileMetadataRenderer":{"title":{"simpleText":"T"},"lines":[{"runs":[{"text":"A"}]}]}}}},
+        {"tileRenderer":{"contentType":"TILE_CONTENT_TYPE_PLAYLIST","onSelectCommand":{"browseEndpoint":{"browseId":"VL1"}},"metadata":{"tileMetadataRenderer":{"title":{"simpleText":"Mine"}}}}},
+        {"tileRenderer":{"contentType":"TILE_CONTENT_TYPE_PLAYLIST","onSelectCommand":{"watchEndpoint":{"playlistId":"RD","videoId":"v2"}},"metadata":{"tileMetadataRenderer":{"title":{"simpleText":"Mix"}}}}}]}"#)?
+    assert playlists(answer) == [Playlist { id: "VL1", title: "Mine" }, Playlist { id: "RD v2", title: "Mix" }]
+    assert tracks(answer)[0] == Track { id: "v1", title: "T", artist: "A" }
+}
+
+test "a radio lists each song once" {
+    let row = r#"{"playlistPanelVideoRenderer":{"videoId":"v","title":{"runs":[{"text":"T"}]},"longBylineText":{"runs":[{"text":"A"}]}}}"#
+    assert tracks(json("[$row,$row]")?).len() == 1
+}
+
+test "only the page's own next link counts" {
+    let answer = json(r#"{"shelf":{"continuations":[{"nextContinuationData":{"continuation":"no"}}]},
+        "sectionListRenderer":{"continuations":[{"nextContinuationData":{"continuation":"yes"}}]}}"#)?
+    assert next_page(answer) == "yes"
+    assert next_page(json("{}")?) == ""
+}
+
+test "strange answers give nothing instead of failing" {
+    for text in ["null", "[]", r#"{"tileRenderer":7}"#, r#"{"musicResponsiveListItemRenderer":{"flexColumns":"x","playlistItemData":{"videoId":"v"}}}"#] {
+        assert tracks(json(text)?).len() == 0
+        assert playlists(json(text)?).len() == 0
+    }
+}
+
+test "a song without sound says why" {
+    assert stream_list(json(r#"{"streamingData":{"hlsManifestUrl":"https://m"}}"#)?) == Result.Ok("https://m")
+    assert stream_list(json(r#"{"playabilityStatus":{"reason":"Not here"}}"#)?) == Result.Err("Not here")
+}
+
+test "the better sound is picked" {
+    let low = "#EXT-X-MEDIA:URI=\"https://h/itag/233/a\",TYPE=AUDIO,GROUP-ID=\"233\""
+    let high = "#EXT-X-MEDIA:URI=\"https://h/itag/234/b\",TYPE=AUDIO,GROUP-ID=\"234\""
+    assert sound_list("#EXTM3U\n$low\n$high\n") == .Some("https://h/itag/234/b")
+    assert sound_list("#EXTM3U\n$low\n") == .Some("https://h/itag/233/a")
+    assert sound_list("#EXTM3U\n") == .None
+}
+
+test "pieces keep their length, and seeking finds the right one" {
+    let list = pieces("#EXTM3U\n#EXTINF:7.0,\nhttps://h/1\r\n#EXTINF:2.5,\nhttps://h/2\n")
+    assert list == [Piece { url: "https://h/1", ms: 7000 }, Piece { url: "https://h/2", ms: 2500 }]
+    assert piece_at(list, 0) == (0, 0)
+    assert piece_at(list, 8000) == (1, 1000)
+    assert piece_at(list, 99999) == (1, 0)
+    assert piece_at([], 5) == (0, 0)
+}

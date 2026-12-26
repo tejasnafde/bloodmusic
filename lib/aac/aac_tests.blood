@@ -1,0 +1,36 @@
+namespace aac
+
+/// A stereo 44.1 kHz AAC-LC frame of `len` bytes, all silence after its header.
+fn frame(len: u64) -> Vec<u8> {
+    let out: Vec<u8> = [0xFF, 0xF1, 0x50, 0x80 | (len >> 11).to_u8(), (len >> 3 & 0xFF).to_u8(), ((len & 7) << 5).to_u8() | 0x1F, 0xFC]
+    while out.len() < len { out.push(0) }
+    out
+}
+
+test "the format comes from the header" {
+    assert format(frame(20), 0)? == Format { rate: 44100, channels: 2, config: 0x1210 }
+}
+
+test "frames follow each other" {
+    let data = frame(20)
+    for b in frame(300) { data.push(b) }
+    assert frame_len(data, 0) == .Some(20)
+    assert frame_len(data, 20) == .Some(300)
+    assert frame_len(data, 320) == .None
+}
+
+test "a cut frame is not a frame" {
+    let data = frame(20)
+    data.truncate(19)
+    assert frame_len(data, 0) == .None
+    assert frame_len(data, 99) == .None
+}
+
+test "the tag before the audio is skipped" {
+    let tagged: Vec<u8> = [0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 3, 1, 2, 3, 0xFF]
+    assert skip_id3(tagged) == 13
+    assert skip_id3(frame(20)) == 0
+    // A tag that claims more than there is.
+    let short: Vec<u8> = [0x49, 0x44, 0x33, 4, 0, 0, 0x7F, 0x7F, 0x7F, 0x7F]
+    assert skip_id3(short) == 10
+}

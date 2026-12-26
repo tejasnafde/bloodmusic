@@ -1,0 +1,40 @@
+namespace aac
+
+/// What a stream's first frame says about it. `config` is the two-byte AudioSpecificConfig that
+/// decoders ask for.
+@derive(Copy, Eq, Show)
+pub struct Format { pub rate: u32, pub channels: u32, pub config: u16 }
+
+@derive(Copy, Eq, Show)
+pub struct NotAac {}
+
+/// Where the audio starts: after the ID3 tag that YouTube puts before every piece.
+pub fn skip_id3(data: [u8]) -> u64 {
+    if data.len() < 10 || data[0] != 0x49 || data[1] != 0x44 || data[2] != 0x33 { return 0 }
+    // The size has seven bits in each byte.
+    let size: u64 = 0
+    for i in 6..10 { size = size << 7 | (data[i] & 0x7F).to_u64() }
+    std.num.min(size + 10, data.len())
+}
+
+/// The length of the ADTS frame at `at`, header included, or `.None` when no whole frame is there.
+pub fn frame_len(data: [u8], at: u64) -> Option<u64> {
+    if at > data.len() || data.len() - at < 7 { return .None }
+    // Twelve set bits, then a layer that is always zero.
+    if data[at] != 0xFF || data[at + 1] & 0xF6 != 0xF0 { return .None }
+    let len = (data[at + 3] & 3).to_u64() << 11 | data[at + 4].to_u64() << 3 | data[at + 5].to_u64() >> 5
+    if len < 7 || len > data.len() - at { return .None }
+    .Some(len)
+}
+
+const RATES: [u32; 13] = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350]
+
+/// Reads the format from the frame at `at`.
+pub fn format(data: [u8], at: u64) -> Format fails { NotAac } {
+    let .Some(_) = frame_len(data, at) else { fail NotAac {} }
+    let kind = (data[at + 2] >> 6).to_u16() + 1
+    let rate = (data[at + 2] >> 2 & 15).to_u64()
+    let channels = (data[at + 2] & 1) << 2 | data[at + 3] >> 6
+    if rate >= RATES.len() || channels == 0 { fail NotAac {} }
+    Format { rate: RATES[rate], channels: channels.to_u32(), config: kind << 11 | rate.to_u16() << 7 | channels.to_u16() << 3 }
+}

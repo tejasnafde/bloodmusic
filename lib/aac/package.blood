@@ -1,0 +1,5 @@
+/// Finds the AAC frames in a piece of a YouTube audio stream. No system access.
+Package {
+    name: "aac"
+    caps: []
+}
