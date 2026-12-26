@@ -71,36 +71,3 @@ pub struct IconInfo {
     pub mask: u64
     pub color: u64
 }
-
-/// `MEMORYSTATUSEX`, 64 bytes.
-@repr(C)
-@derive(Copy)
-pub struct MemoryStatus {
-    pub size: u32 = 64
-    pub load: u32 = 0
-    pub total: u64 = 0
-    pub available: u64 = 0
-    pub total_page_file: u64 = 0
-    pub available_page_file: u64 = 0
-    pub total_virtual: u64 = 0
-    pub available_virtual: u64 = 0
-    pub available_extended: u64 = 0
-}
-
-/// `DISK_PERFORMANCE`, 88 bytes. Times are in 100 ns units.
-@repr(C)
-@derive(Copy)
-pub struct DiskPerformance {
-    pub bytes_read: u64 = 0
-    pub bytes_written: u64 = 0
-    pub read_time: u64 = 0
-    pub write_time: u64 = 0
-    pub idle_time: u64 = 0
-    pub read_count: u32 = 0
-    pub write_count: u32 = 0
-    pub queue_depth: u32 = 0
-    pub split_count: u32 = 0
-    pub query_time: u64 = 0
-    pub device_number: u32 = 0
-    pub manager_name: [u16; 8] = [0u16; 8]
-}

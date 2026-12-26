@@ -1,0 +1,44 @@
+namespace decode_probe
+
+/// Exits with 0 only when the tone comes out at its own pitch and loudness.
+pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    provide { std.Unsafe, sound.Media } { provide { sound.Call } {
+        try { run()? } catch {
+            sound.SoundError { step, code } => {
+                std.sys.Stdio.write_out("$step failed with $code\n")?
+                2
+            }
+            aac.NotAac { .. } => 3
+            _ => ?
+        }
+    } }
+}
+
+fn run() -> u8 needs { std.sys.Stdio, sound.Media, sound.Call, std.Unsafe } fails { std.sys.IoError, sound.SoundError, aac.NotAac } {
+    sound.start()?
+    let data = tone()
+    let decoder = sound.Decoder.open(aac.format(data, 0)?)?
+    let samples: Vec<i16> = []
+    let at: u64 = 0
+    while aac.frame_len(data, at) is .Some(len) {
+        decoder.push(data.view_of()[at..at + len], mut samples)?
+        at += len
+    }
+    let channels = decoder.channels.to_u64()
+    let rate = decoder.rate.to_u64()
+    decoder.close()
+    // The middle of the left channel: how often it rises through zero gives the pitch.
+    let frames = samples.len() / channels
+    let first = frames / 4
+    let last = frames * 3 / 4
+    let rises: u64 = 0
+    let loudest: i16 = 0
+    for i in first..last {
+        let now = samples[i * channels]
+        if now >= 0 && samples[(i - 1) * channels] < 0 { rises += 1 }
+        loudest = std.num.max(loudest, now)
+    }
+    let pitch = rises * rate / std.num.max(last - first, 1)
+    std.sys.Stdio.write_out("$frames frames, $rate Hz, $channels channels, tone at $pitch Hz, loudest $loudest\n")?
+    if frames > 5000 && pitch >= 420 && pitch <= 462 && loudest > 8000 && loudest < 16000 { 0 } else { 1 }
+}

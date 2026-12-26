@@ -1,0 +1,143 @@
+namespace sound
+
+/// Windows refused a step. `step` names it and `code` is its HRESULT.
+@derive(Eq, Show)
+pub struct SoundError { pub step: str, pub code: u32 }
+
+fn check(step: str, code: i32) fails { SoundError } {
+    if code < 0 { fail SoundError { step: step.clone(), code: code.to_u32() } }
+}
+
+const NEED_MORE: u32 = 0xC00D6D72
+const FORMAT_CHANGED: u32 = 0xC00D6D61
+
+/// A decoder to give back with `Decoder.close`.
+pub struct Decoder {
+    priv object: u64
+    /// The samples it gives: 16-bit, interleaved.
+    pub rate: u32
+    pub channels: u32
+}
+
+/// Call once on each thread that decodes, before `Decoder.open`.
+pub fn start() needs { Media } fails { SoundError } {
+    // COINIT_MULTITHREADED
+    check("CoInitializeEx", Media.co_initialize(0, 0))?
+    // MF_VERSION, MFSTARTUP_LITE: no network parts.
+    check("MFStartup", Media.startup(0x00020070, 1))?
+}
+
+pub fn Decoder.open(format: aac.Format) -> Decoder needs { Media, Call, std.Unsafe } fails { SoundError } {
+    let object: u64 = 0
+    // CLSCTX_INPROC_SERVER
+    check("AAC decoder", Media.co_create(AAC_DECODER, 0, 1, TRANSFORM, mut object))?
+    errdefer release(object)
+    let kind: u64 = 0
+    check("MFCreateMediaType", Media.create_type(mut kind))?
+    defer release(kind)
+    let set_number = method(kind, SET_NUMBER)
+    let set_guid = method(kind, SET_GUID)
+    check("major type", Call.set_guid(set_guid, kind, MAJOR_TYPE, media_guid(0x73647561)))?
+    // MFAudioFormat_AAC
+    check("subtype", Call.set_guid(set_guid, kind, SUBTYPE, media_guid(0x1610)))?
+    check("channels", Call.set_number(set_number, kind, CHANNELS, format.channels))?
+    check("rate", Call.set_number(set_number, kind, RATE, format.rate))?
+    // 1: every frame has an ADTS header.
+    check("framing", Call.set_number(set_number, kind, AAC_FRAMING, 1))?
+    // The end of HEAACWAVEINFO: ADTS payload, an unknown profile, and the AudioSpecificConfig.
+    let extra: [u8; 14] = [1, 0, 0xFE, 0, 0, 0, 0, 0, 0, 0, 0, 0, (format.config >> 8).to_u8(), (format.config & 0xFF).to_u8()]
+    check("user data", Call.set_blob(method(kind, SET_BLOB), kind, USER_DATA, extra, 14))?
+    check("SetInputType", Call.give(method(object, SET_INPUT_TYPE), object, 0, kind, 0))?
+    let d = Decoder { object, rate: format.rate, channels: format.channels }
+    d.choose_output()?
+    d
+}
+
+/// Picks 16-bit samples among the formats the decoder offers.
+fn Decoder.choose_output(mut d: Decoder) needs { Call, std.Unsafe } fails { SoundError } {
+    let index: u32 = 0
+    while true {
+        let kind: u64 = 0
+        check("16-bit output", Call.available_type(method(d.object, OUTPUT_TYPE), d.object, 0, index, mut kind))?
+        defer release(kind)
+        let get = method(kind, GET_NUMBER)
+        let bits: u32 = 0
+        let _ = Call.get_number(get, kind, BITS, mut bits)
+        if bits == 16 {
+            check("SetOutputType", Call.give(method(d.object, SET_OUTPUT_TYPE), d.object, 0, kind, 0))?
+            check("output rate", Call.get_number(get, kind, RATE, mut d.rate))?
+            check("output channels", Call.get_number(get, kind, CHANNELS, mut d.channels))?
+            return
+        }
+        index += 1
+    }
+}
+
+/// Decodes the whole ADTS frame `frame` and adds its samples to `out`. The first frames may give
+/// nothing yet.
+pub fn Decoder.push(mut d: Decoder, frame: [u8], mut out: Vec<i16>) needs { Media, Call, std.Unsafe } fails { SoundError } {
+    let sample = filled_sample(frame.len().to_u32())?
+    defer release(sample)
+    let buffer: u64 = 0
+    check("input buffer", Call.object_out(method(sample, TO_ONE_BUFFER), sample, mut buffer))?
+    defer release(buffer)
+    let to: u64 = 0
+    let used: u32 = 0
+    check("Lock", Call.lock(method(buffer, LOCK), buffer, mut to, 0, mut used))?
+    let bytes = std.ffi.MutPtr.from_raw<u8>(to)
+    for i in 0..frame.len() { bytes.write_at(i, frame[i]) }
+    let _ = Call.plain(method(buffer, UNLOCK), buffer)
+    check("ProcessInput", Call.give(method(d.object, INPUT), d.object, 0, sample, 0))?
+    while d.pull(mut out)? {}
+}
+
+/// Takes one block of samples from the decoder. False when it needs another frame first.
+fn Decoder.pull(mut d: Decoder, mut out: Vec<i16>) -> bool needs { Media, Call, std.Unsafe } fails { SoundError } {
+    let info = OutputInfo {}
+    check("GetOutputStreamInfo", Call.output_info(method(d.object, OUTPUT_INFO), d.object, 0, mut info))?
+    let sample = filled_sample(std.num.max(info.bytes, 4096))?
+    defer release(sample)
+    let result = OutputBuffer { sample }
+    let status: u32 = 0
+    let code = Call.output(method(d.object, OUTPUT), d.object, 0, 1, mut result, mut status)
+    release(result.events)
+    if code.to_u32() == NEED_MORE { return false }
+    if code.to_u32() == FORMAT_CHANGED {
+        d.choose_output()?
+        return true
+    }
+    check("ProcessOutput", code)?
+    let buffer: u64 = 0
+    check("output buffer", Call.object_out(method(sample, TO_ONE_BUFFER), sample, mut buffer))?
+    defer release(buffer)
+    let from: u64 = 0
+    let used: u32 = 0
+    check("Lock", Call.lock(method(buffer, LOCK), buffer, mut from, 0, mut used))?
+    if used >= 2 {
+        let samples = std.ffi.Ptr.from_raw<i16>(from)
+        for i in 0..used.to_u64() / 2 { out.push(samples.read_at(i)) }
+    }
+    let _ = Call.plain(method(buffer, UNLOCK), buffer)
+    true
+}
+
+/// A sample with one buffer of `bytes` bytes, marked as full.
+fn filled_sample(bytes: u32) -> u64 needs { Media, Call, std.Unsafe } fails { SoundError } {
+    let buffer: u64 = 0
+    check("MFCreateMemoryBuffer", Media.create_buffer(bytes, mut buffer))?
+    defer release(buffer)
+    check("SetCurrentLength", Call.number(method(buffer, SET_LENGTH), buffer, bytes))?
+    let sample: u64 = 0
+    check("MFCreateSample", Media.create_sample(mut sample))?
+    errdefer release(sample)
+    check("AddBuffer", Call.object(method(sample, ADD_BUFFER), sample, buffer))?
+    sample
+}
+
+/// Forgets what it was playing, for a jump to another place.
+pub fn Decoder.reset(d: Decoder) needs { Call, std.Unsafe } {
+    // MFT_MESSAGE_COMMAND_FLUSH
+    let _ = Call.message(method(d.object, MESSAGE), d.object, 0, 0)
+}
+
+pub fn Decoder.close(move d: Decoder) needs { Call, std.Unsafe } { release(d.object) }

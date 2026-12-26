@@ -1,0 +1,12 @@
+/// Turns AAC into samples with the decoder that is part of Windows (Media Foundation).
+/// Media Foundation is COM: objects whose methods are called through a table of addresses. That
+/// needs no C, only `@indirect` calls.
+Package {
+    name: "sound"
+    caps: []
+    deps: [Dep { name: "aac" }]
+    ffi: Ffi {
+        symbols: ["@indirect", "CoInitializeEx", "CoCreateInstance", "MFStartup", "MFCreateMediaType", "MFCreateMemoryBuffer", "MFCreateSample"]
+        windows: Link { libs: ["ole32", "mfplat"] }
+    }
+}

@@ -9,12 +9,6 @@ pub extern service Kernel {
     fn global_free(mem: u64) -> u64 = "GlobalFree";
     fn copy_wide(dst: u64, @ptr src: [u16]) -> u64 = "lstrcpyW";
     fn tick_count() -> u64 = "GetTickCount64";
-    fn get_system_times(mut idle: u64, mut kernel: u64, mut user: u64) -> i32 = "GetSystemTimes";
-    fn global_memory_status(mut status: MemoryStatus) -> i32 = "GlobalMemoryStatusEx";
-    fn disk_free(@ptr path: [u16], mut for_user: u64, mut total: u64, mut free: u64) -> i32 = "GetDiskFreeSpaceExW";
-    fn create_file(@ptr path: [u16], access: u32, share: u32, security: u64, mode: u32, flags: u32, template: u64) -> u64 = "CreateFileW";
-    fn device_io_control(file: u64, code: u32, input: u64, input_bytes: u32, mut out: DiskPerformance, out_bytes: u32, mut returned: u32, overlapped: u64) -> i32 = "DeviceIoControl";
-    fn close_handle(handle: u64) -> i32 = "CloseHandle";
     fn module_file_name(module: u64, @ptr mut out: [u16], units: u32) -> u32 = "GetModuleFileNameW";
 }
 
@@ -89,22 +83,6 @@ pub extern service Registry {
     fn has_value(root: u64, @ptr key: [u16], @ptr name: [u16], flags: u32, kind: u64, data: u64, bytes: u64) -> i32 = "RegGetValueW";
     fn set_text(root: u64, @ptr key: [u16], @ptr name: [u16], kind: u32, @ptr data: [u16], bytes: u32) -> i32 = "RegSetKeyValueW";
     fn delete_value(root: u64, @ptr key: [u16], @ptr name: [u16]) -> i32 = "RegDeleteKeyValueW";
-}
-
-/// Performance counters, used only for the GPU.
-@target(os: "windows")
-pub extern service Pdh {
-    fn open_query(source: u64, user_data: u64, mut query: u64) -> u32 = "PdhOpenQueryW";
-    fn add_counter(query: u64, @ptr path: [u16], user_data: u64, mut counter: u64) -> u32 = "PdhAddEnglishCounterW";
-    fn collect(query: u64) -> u32 = "PdhCollectQueryData";
-    fn formatted_array(counter: u64, format: u32, mut bytes: u32, mut count: u32, items: u64) -> u32 = "PdhGetFormattedCounterArrayW";
-    fn close_query(query: u64) -> u32 = "PdhCloseQuery";
-}
-
-@target(os: "windows")
-pub extern service IpHelper {
-    fn get_if_table(mut table: u64) -> u32 = "GetIfTable2";
-    fn free_table(table: u64) = "FreeMibTable";
 }
 
 /// The address of `app_wndproc`, for `WndClass.wndproc`.

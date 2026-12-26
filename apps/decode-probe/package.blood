@@ -1,0 +1,11 @@
+/// Decodes a known tone, for Windows CI.
+Package {
+    name: "decode-probe"
+    entry: "decode_probe.main"
+    caps: [.Stdio]
+    deps: [
+        Dep { name: "aac" }
+        Dep { name: "sound", allow_ffi: true }
+    ]
+    ffi: Ffi { symbols: ["@indirect"] }
+}

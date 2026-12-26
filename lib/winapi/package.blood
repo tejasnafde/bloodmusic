@@ -8,11 +8,9 @@ Package {
         symbols: [
             "AppendMenuW",
             "BitBlt",
-            "CloseHandle",
             "CreateBitmap",
             "CreateCompatibleBitmap",
             "CreateCompatibleDC",
-            "CreateFileW",
             "CreateFontW",
             "CreateIconIndirect",
             "CreatePopupMenu",
@@ -23,37 +21,26 @@ Package {
             "DestroyIcon",
             "DestroyMenu",
             "DestroyWindow",
-            "DeviceIoControl",
             "DispatchMessageW",
             "DwmSetWindowAttribute",
             "ExtTextOutW",
             "FillRect",
             "FindWindowExW",
             "FindWindowW",
-            "FreeMibTable",
             "GetClientRect",
             "GetCursorPos",
             "GetDC",
-            "GetDiskFreeSpaceExW",
             "GetDpiForWindow",
-            "GetIfTable2",
             "GetMessageW",
             "GetModuleFileNameW",
             "GetModuleHandleW",
             "GetStockObject",
-            "GetSystemTimes",
             "GetTickCount64",
             "GetWindowRect",
             "GlobalAlloc",
             "GlobalFree",
-            "GlobalMemoryStatusEx",
             "IsWindowVisible",
             "LoadCursorW",
-            "PdhAddEnglishCounterW",
-            "PdhCloseQuery",
-            "PdhCollectQueryData",
-            "PdhGetFormattedCounterArrayW",
-            "PdhOpenQueryW",
             "PostMessageW",
             "PostQuitMessage",
             "RegDeleteKeyValueW",
@@ -80,7 +67,7 @@ Package {
             "lstrcpyW",
         ]
         windows: Link {
-            libs: ["user32", "gdi32", "shell32", "advapi32", "pdh", "iphlpapi", "dwmapi"]
+            libs: ["user32", "gdi32", "shell32", "advapi32", "dwmapi"]
         }
     }
 }
