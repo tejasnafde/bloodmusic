@@ -1,0 +1,15 @@
+namespace net
+
+@target(os: "windows")
+pub extern service WinHttp {
+    fn open(@ptr agent: [u16], access: u32, proxy: u64, bypass: u64, flags: u32) -> u64 = "WinHttpOpen";
+    fn set_timeouts(session: u64, resolve: i32, connect: i32, send: i32, receive: i32) -> i32 = "WinHttpSetTimeouts";
+    fn set_option(handle: u64, option: u32, mut value: u32, bytes: u32) -> i32 = "WinHttpSetOption";
+    fn connect(session: u64, @ptr host: [u16], port: u16, reserved: u32) -> u64 = "WinHttpConnect";
+    fn open_request(connection: u64, @ptr verb: [u16], @ptr path: [u16], version: u64, referrer: u64, accept: u64, flags: u32) -> u64 = "WinHttpOpenRequest";
+    fn send(request: u64, @ptr headers: [u16], units: u32, @ptr body: [u8], bytes: u32, total: u32, context: u64) -> i32 = "WinHttpSendRequest";
+    fn receive(request: u64, reserved: u64) -> i32 = "WinHttpReceiveResponse";
+    fn query_number(request: u64, what: u32, name: u64, mut value: u32, mut bytes: u32, index: u64) -> i32 = "WinHttpQueryHeaders";
+    fn read(request: u64, @ptr mut out: [u8], room: u32, mut got: u32) -> i32 = "WinHttpReadData";
+    fn close(handle: u64) -> i32 = "WinHttpCloseHandle";
+}

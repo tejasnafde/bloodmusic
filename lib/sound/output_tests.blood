@@ -1,0 +1,13 @@
+namespace sound
+
+test "the wave format describes 16-bit stereo" {
+    // 176400 bytes a second is 0x2B110.
+    assert wave_format(44100, 2) == [1, 2, 44100, 0, 0xB110, 2, 4, 16, 0]
+}
+
+test "volume runs from silent to full" {
+    assert loudness(0) == 0
+    assert loudness(50) == 16383
+    assert loudness(100) == 0xFFFF
+    assert loudness(500) == 0xFFFF
+}

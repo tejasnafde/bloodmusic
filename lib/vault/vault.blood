@@ -1,0 +1,39 @@
+namespace vault
+
+/// `.None` when Windows refuses.
+pub fn lock(secret: str) -> Option<Vec<u8>> needs { Dpapi, winapi.Kernel, std.Unsafe } {
+    turn(std.bytes.of_str(secret), true)
+}
+
+/// `.None` when `locked` was changed, or was made by another account or computer.
+pub fn unlock(locked: [u8]) -> Option<str> needs { Dpapi, winapi.Kernel, std.Unsafe } {
+    let plain = turn(locked, false) ?? return .None
+    .Some(std.text.from_utf8_lossy(plain))
+}
+
+fn turn(input: [u8], locking: bool) -> Option<Vec<u8>> needs { Dpapi, winapi.Kernel, std.Unsafe } {
+    if input.len() == 0 { return .None }
+    let memory = winapi.Kernel.global_alloc(0, input.len())
+    if memory == 0 { return .None }
+    let to = std.ffi.MutPtr.from_raw<u8>(memory)
+    for i in 0..input.len() { to.write_at(i, input[i]) }
+    let given = Blob { bytes: input.len().to_u32(), data: memory }
+    let got = Blob {}
+    // CRYPTPROTECT_UI_FORBIDDEN
+    let ok = if locking { Dpapi.protect(given, 0, 0, 0, 0, 1, mut got) } else { Dpapi.unprotect(given, 0, 0, 0, 0, 1, mut got) }
+    wipe(memory, input.len())
+    let _ = winapi.Kernel.global_free(memory)
+    if ok == 0 { return .None }
+    let out: Vec<u8> = []
+    let from = std.ffi.Ptr.from_raw<u8>(got.data)
+    for i in 0..got.bytes.to_u64() { out.push(from.read_at(i)) }
+    wipe(got.data, got.bytes.to_u64())
+    let _ = Dpapi.local_free(got.data)
+    .Some(out)
+}
+
+/// So a secret does not stay in freed memory.
+fn wipe(memory: u64, bytes: u64) needs { std.Unsafe } {
+    let to = std.ffi.MutPtr.from_raw<u8>(memory)
+    for i in 0..bytes { to.write_at(i, 0) }
+}

@@ -1,0 +1,118 @@
+namespace youtube
+
+/// A small YouTube. It answers only a question that is asked the right way.
+layer Web.Pretend: Web {
+    fn post(url: str, headers: str, body: str) -> str {
+        if parsed(body) is .Null { return "the question is not JSON" }
+        if url.starts_with("https://music.youtube.com/youtubei/v1/") {
+            if url.contains("/visitor_id?") && body.contains("WEB_REMIX") { return r#"{"responseContext":{"visitorData":"me"}}"# }
+            let named = body.contains(r#""visitorData":"me""#)
+            if url.contains("/player?") && named && headers.contains("visionos") {
+                return if body.contains(r#""videoId":"gone""#) {
+                    r#"{"playabilityStatus":{"reason":"Not here"}}"#
+                } else {
+                    r#"{"streamingData":{"hlsManifestUrl":"https://y.example/formats"}}"#
+                }
+            }
+            if url.contains("/search?") && body.contains(r#""query":"say \"hi\"""#) {
+                return r#"{"a":{"playlistPanelVideoRenderer":{"videoId":"v","title":{"simpleText":"Hi"}}}}"#
+            }
+        }
+        if url == TOKEN_URL && body.contains(r#""client_id":"tv","client_secret":"hush""#) {
+            if body.contains(r#""code":"soon""#) { return r#"{"error":"authorization_pending"}"# }
+            if body.contains(r#""code":"good""#) { return r#"{"access_token":"pass1","expires_in":3600,"refresh_token":"stay"}"# }
+            if body.contains(r#""refresh_token":"stay""#) { return r#"{"access_token":"pass2","expires_in":3600}"# }
+            return r#"{"error":"invalid_grant"}"#
+        }
+        if url == CODE_URL && body.contains(r#""client_id":"tv""#) {
+            let page = if body.contains(r#""device_id":"trap""#) { "file:///c:/bad.exe" } else { "https://www.google.com/device" }
+            return "{\"device_code\":\"good\",\"user_code\":\"AB-CD\",\"verification_url\":\"$page\",\"interval\":3}"
+        }
+        if url.starts_with("https://www.youtube.com/youtubei/v1/browse?") && headers.contains("Bearer pass") {
+            if body.contains(r#""continuation":"p2""#) { return songs("b", "") }
+            if body.contains(r#""browseId":"VLx""#) { return songs("a", "p2") }
+        }
+        "?"
+    }
+
+    fn get(url: str, headers: str) -> str {
+        if url == "https://www.youtube.com/tv" && headers.contains("Cobalt") { return r#"<script id="base-js" src="/s/tv.js" nonce="n"></script>"# }
+        if url == "https://www.youtube.com/s/tv.js" { return r#"x={clientId:"tv",Oi:"hush"};y={clientId:"other",Oi:"z"}"# }
+        if url == "https://y.example/formats" { return "#EXT-X-MEDIA:URI=\"https://y.example/itag/234/list\",TYPE=AUDIO\n" }
+        if url == "https://y.example/itag/234/list" { return "#EXTINF:7.0,\nhttps://y.example/1\n" }
+        ""
+    }
+}
+
+fn songs(id: str, more: str) -> str {
+    "{\"sectionListRenderer\":{\"continuations\":[{\"nextContinuationData\":{\"continuation\":\"$more\"}}],\"x\":{\"tileRenderer\":{\"onSelectCommand\":{\"watchEndpoint\":{\"videoId\":\"$id\"}}}}}}"
+}
+
+test "a search quotes the words that were typed" {
+    provide { Web.Pretend } {
+        let c = Client.new("")
+        let _ = c.sound("any")?
+        let found = c.search("say \"hi\"")?
+        assert found.len() == 1
+        assert found[0].title == "Hi"
+    }
+}
+
+test "a song gives its pieces, after YouTube named us" {
+    provide { Web.Pretend } {
+        let c = Client.new("")
+        assert c.sound("any")? == .Ok([Piece { url: "https://y.example/1", ms: 7000 }])
+        assert c.sound("gone")? == .Err("Not here")
+    }
+}
+
+test "signing in: a code, the wait, then the account" {
+    provide { Web.Pretend } {
+        let a = Account { login: "" }
+        let .Some(code) = a.start("device")? else { assert false; return }
+        assert code.shown == "AB-CD"
+        assert code.page == "https://www.google.com/device?user_code=AB-CD"
+        assert code.wait_s == 5
+        assert a.check(Code { shown: "", page: "", secret: "soon", wait_s: 5 }, 0)? == .NotYet
+        assert !a.signed_in()
+        assert a.check(code, 0)? == .Yes
+        assert a.login == "stay"
+    }
+}
+
+test "a sign-in page that is not Google's is refused" {
+    provide { Web.Pretend } {
+        let a = Account { login: "" }
+        assert a.start("trap")? == .None
+    }
+}
+
+test "a pass is used until it ends, then renewed" {
+    provide { Web.Pretend } {
+        let a = Account { login: "stay", app_id: "tv", app_secret: "hush", pass: "pass1", pass_ends_ms: 100 }
+        assert a.renew(99)?
+        assert a.pass == "pass1"
+        assert a.renew(100)?
+        assert a.pass == "pass2"
+        assert a.pass_ends_ms == 3540100
+    }
+}
+
+test "a sign-in that YouTube ended is forgotten" {
+    provide { Web.Pretend } {
+        let a = Account { login: "old" }
+        assert !a.renew(0)?
+        assert !a.signed_in()
+    }
+}
+
+test "a playlist is read to its last page, and only when signed in" {
+    provide { Web.Pretend } {
+        let c = Client.new("stay")
+        let all = c.playlist("VLx", 0)?
+        assert all.len() == 2
+        assert all[1].id == "b"
+        let nobody = Client.new("")
+        assert nobody.playlist("VLx", 0)?.len() == 0
+    }
+}

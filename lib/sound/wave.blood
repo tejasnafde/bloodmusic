@@ -1,0 +1,35 @@
+/// The waveOut calls.
+namespace sound
+
+/// `WAVEHDR`, 48 bytes. Windows writes to it until the block has played, so it lives outside Blood.
+@repr(C)
+@derive(Copy)
+pub struct WaveHeader {
+    pub data: u64
+    pub bytes: u32
+    pub recorded: u32 = 0
+    pub user: u64 = 0
+    pub flags: u32 = 0
+    pub loops: u32 = 0
+    pub next: u64 = 0
+    pub reserved: u64 = 0
+}
+
+/// `MMTIME` for samples, 12 bytes.
+@repr(C)
+@derive(Copy)
+pub struct WaveTime { pub kind: u32 = 2, pub samples: u32 = 0, pub unused: u32 = 0 }
+
+@target(os: "windows")
+pub extern service Wave {
+    fn open(mut device: u64, which: u32, @ptr format: [u16], callback: u64, instance: u64, flags: u32) -> u32 = "waveOutOpen";
+    fn prepare(device: u64, header: u64, bytes: u32) -> u32 = "waveOutPrepareHeader";
+    fn write(device: u64, header: u64, bytes: u32) -> u32 = "waveOutWrite";
+    fn unprepare(device: u64, header: u64, bytes: u32) -> u32 = "waveOutUnprepareHeader";
+    fn position(device: u64, mut time: WaveTime, bytes: u32) -> u32 = "waveOutGetPosition";
+    fn set_volume(device: u64, both: u32) -> u32 = "waveOutSetVolume";
+    fn pause(device: u64) -> u32 = "waveOutPause";
+    fn resume(device: u64) -> u32 = "waveOutRestart";
+    fn reset(device: u64) -> u32 = "waveOutReset";
+    fn close(device: u64) -> u32 = "waveOutClose";
+}

@@ -10,7 +10,9 @@ live in the tray: search, play, and your own library after you sign in.
 | Reading YouTube Music's answers (songs, playlists, stream lists) | Tested with made-up answers |
 | Splitting a stream into AAC frames | Tested |
 | Decoding AAC with the decoder in Windows | Written; Windows CI decodes a test tone |
-| Network, sound output, sign-in, window | Not written |
+| Asking YouTube, and signing in the way a TV does | Tested against a pretend YouTube. Never run with a real account |
+| HTTPS, the encrypted store for the sign-in, sound output | Written; Windows CI tries them |
+| Window, queue, media keys | Not written |
 
 ## Good to know
 

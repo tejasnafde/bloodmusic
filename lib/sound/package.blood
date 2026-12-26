@@ -4,9 +4,12 @@
 Package {
     name: "sound"
     caps: []
-    deps: [Dep { name: "aac" }]
+    deps: [
+        Dep { name: "aac" }
+        Dep { name: "winapi", allow_ffi: true }
+    ]
     ffi: Ffi {
-        symbols: ["@indirect", "CoInitializeEx", "CoCreateInstance", "MFStartup", "MFCreateMediaType", "MFCreateMemoryBuffer", "MFCreateSample"]
-        windows: Link { libs: ["ole32", "mfplat"] }
+        symbols: ["@indirect", "CoInitializeEx", "CoCreateInstance", "MFStartup", "MFCreateMediaType", "MFCreateMemoryBuffer", "MFCreateSample", "waveOutClose", "waveOutGetPosition", "waveOutOpen", "waveOutPause", "waveOutPrepareHeader", "waveOutReset", "waveOutRestart", "waveOutSetVolume", "waveOutUnprepareHeader", "waveOutWrite"]
+        windows: Link { libs: ["ole32", "mfplat", "winmm"] }
     }
 }

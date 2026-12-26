@@ -8,6 +8,7 @@ pub extern service Kernel {
     fn global_alloc(flags: u32, bytes: u64) -> u64 = "GlobalAlloc";
     fn global_free(mem: u64) -> u64 = "GlobalFree";
     fn copy_wide(dst: u64, @ptr src: [u16]) -> u64 = "lstrcpyW";
+    fn sleep(ms: u32) = "Sleep";
     fn tick_count() -> u64 = "GetTickCount64";
     fn module_file_name(module: u64, @ptr mut out: [u16], units: u32) -> u32 = "GetModuleFileNameW";
 }

@@ -1,0 +1,80 @@
+namespace net
+
+/// No answer came back. `step` says how far the request got.
+@derive(Eq, Show)
+pub struct Offline { pub step: str }
+
+/// Any answer from the server, also one that says no.
+@derive(Eq, Show)
+pub struct Answer { pub status: u32, pub body: Vec<u8> }
+
+@derive(Eq, Show)
+pub struct Address { pub host: str, pub path: str }
+
+/// The host and path of an `https://` address. Anything else is refused, so nothing is ever sent
+/// in the clear.
+pub fn address(url: str) -> Option<Address> {
+    if !url.starts_with("https://") { return .None }
+    let rest = url[8..url.len()]
+    let end = rest.find("/") ?? rest.len()
+    let host = rest[0..end]
+    if host == "" || host.contains(":") || host.contains("@") { return .None }
+    let path = if end == rest.len() { "/" } else { rest[end..rest.len()] }
+    .Some(Address { host: host.clone(), path: path.clone() })
+}
+
+/// `headers` are full lines, each with its own "\r\n".
+pub fn get(session: u64, url: str, headers: str) -> Answer needs { WinHttp } fails { Offline } {
+    request(session, "GET", url, headers, [])?
+}
+
+/// Sends JSON.
+pub fn post(session: u64, url: str, headers: str, body: str) -> Answer needs { WinHttp } fails { Offline } {
+    request(session, "POST", url, "Content-Type: application/json\r\n$headers", std.bytes.of_str(body))?
+}
+
+/// One session for the whole app, so connections are reused. Returns 0 on failure.
+pub fn start(agent: str) -> u64 needs { WinHttp } {
+    // WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
+    let session = WinHttp.open(winapi.wide(agent), 4, 0, 0, 0)
+    if session != 0 { let _ = WinHttp.set_timeouts(session, 10000, 10000, 15000, 15000) }
+    session
+}
+
+const MOST_BYTES: u64 = 32_000_000
+
+fn request(session: u64, verb: str, url: str, headers: str, body: [u8]) -> Answer needs { WinHttp } fails { Offline } {
+    let .Some(to) = address(url) else { fail Offline { step: "address" } }
+    let connection = WinHttp.connect(session, winapi.wide(to.host), 443, 0)
+    if connection == 0 { fail Offline { step: "connect" } }
+    defer { let _ = WinHttp.close(connection) }
+    // WINHTTP_FLAG_SECURE
+    let r = WinHttp.open_request(connection, winapi.wide(verb), winapi.wide(to.path), 0, 0, 0, 0x00800000)
+    if r == 0 { fail Offline { step: "open" } }
+    defer { let _ = WinHttp.close(r) }
+    // WINHTTP_OPTION_DISABLE_FEATURE: no cookies, because YouTube refuses the sound to a caller with
+    // those of a signed-in answer. A POST can carry the sign-in, so it never follows a redirect.
+    let disabled: u32 = if verb == "POST" { 3 } else { 1 }
+    if WinHttp.set_option(r, 63, mut disabled, 4) == 0 { fail Offline { step: "options" } }
+    // WINHTTP_OPTION_DECOMPRESSION, gzip and deflate. Without it the answer is only larger.
+    let packed: u32 = 3
+    let _ = WinHttp.set_option(r, 118, mut packed, 4)
+    let lines = winapi.wide(headers)
+    let bytes = body.len().to_u32()
+    if WinHttp.send(r, lines, (lines.len() - 1).to_u32(), body, bytes, bytes, 0) == 0 { fail Offline { step: "send" } }
+    if WinHttp.receive(r, 0) == 0 { fail Offline { step: "receive" } }
+    let status: u32 = 0
+    let size: u32 = 4
+    // WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER
+    if WinHttp.query_number(r, 0x20000013, 0, mut status, mut size, 0) == 0 { fail Offline { step: "status" } }
+    let all: Vec<u8> = []
+    let part = std.Vec.filled<u8>(16384, 0)
+    while true {
+        let got: u32 = 0
+        if WinHttp.read(r, mut part, 16384, mut got) == 0 { fail Offline { step: "read" } }
+        if got == 0 { break }
+        for b in part.view_of()[0..got.to_u64()] { all.push(b) }
+        if all.len() > MOST_BYTES { fail Offline { step: "size" } }
+    }
+    Answer { status, body: move all }
+}

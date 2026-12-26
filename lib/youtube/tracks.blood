@@ -148,3 +148,37 @@ pub fn next_page(answer: std.json.Value) -> str {
     }
     ""
 }
+
+/// The shelves of playlists on a page, each under a heading. The account's own mixes go first.
+pub fn shelves(answer: std.json.Value) -> Vec<Playlist> {
+    let first: Vec<Playlist> = []
+    let rest: Vec<Playlist> = []
+    for shelf in find(answer, "shelfRenderer") {
+        let lists = playlists(shelf)
+        let title = if shelf.get_view("headerRenderer") is .Some(v) { heading(v) } else { "" }
+        // A shelf that is mostly single songs or videos is not one of playlists.
+        if title == "" || lists.len() * 2 <= find(shelf, "tileRenderer").len() { continue }
+        let mine = lists[0].id.starts_with("VLRDTMAK")
+        let to: Vec<Playlist> = [Playlist { id: "", title: move title }]
+        for p in move lists { to.push(move p) }
+        for p in move to { if mine { first.push(move p) } else { rest.push(move p) } }
+    }
+    for p in move rest { first.push(move p) }
+    first
+}
+
+fn heading(node: std.json.Value) -> str {
+    let titles = find(node, "title")
+    if titles.len() > 0 { words(titles[0]) } else { "" }
+}
+
+/// The songs of a mix. The answer also has suggestions, and only the mix's own songs name it.
+fn mix_tracks(answer: std.json.Value, mix: str) -> Vec<Track> {
+    let out: Vec<Track> = []
+    for tile in find(answer, "tileRenderer") {
+        let id = text_at(tile, "onSelectCommand.watchEndpoint.videoId")
+        if id == "" || text_at(tile, "onSelectCommand.watchEndpoint.playlistId") != mix { continue }
+        out.push(track(id, tile_title(tile), tile_byline(tile)))
+    }
+    out
+}

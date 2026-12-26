@@ -1,0 +1,11 @@
+/// Encrypts the saved sign-in with DPAPI: only the same Windows account on the same computer can
+/// read it back.
+Package {
+    name: "vault"
+    caps: []
+    deps: [Dep { name: "winapi", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["CryptProtectData", "CryptUnprotectData", "LocalFree"]
+        windows: Link { libs: ["crypt32"] }
+    }
+}

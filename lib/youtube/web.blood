@@ -1,0 +1,12 @@
+/// What this package needs from the network. The app answers with `net`, and the tests with fixed text.
+namespace youtube
+
+/// The network gave no answer at all.
+@derive(Copy, Eq, Show)
+pub struct NoAnswer {}
+
+pub service Web {
+    /// Sends JSON and returns the text of the answer, whatever its status.
+    fn post(url: str, headers: str, body: str) -> str fails { NoAnswer };
+    fn get(url: str, headers: str) -> str fails { NoAnswer };
+}

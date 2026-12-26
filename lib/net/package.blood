@@ -1,0 +1,10 @@
+/// HTTPS through WinHTTP, so Windows checks the certificates and finds the proxy.
+Package {
+    name: "net"
+    caps: []
+    deps: [Dep { name: "winapi", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["WinHttpCloseHandle", "WinHttpConnect", "WinHttpOpen", "WinHttpOpenRequest", "WinHttpQueryHeaders", "WinHttpReadData", "WinHttpReceiveResponse", "WinHttpSendRequest", "WinHttpSetOption", "WinHttpSetTimeouts"]
+        windows: Link { libs: ["winhttp"] }
+    }
+}

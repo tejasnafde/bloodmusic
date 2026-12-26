@@ -1,0 +1,108 @@
+/// The questions Bloodmusic asks YouTube. There are three ways to ask: as YouTube Music's web page
+/// (search and radio), as YouTube's Vision Pro app (the sound, because it still gets a plain
+/// stream), and as a TV (the library of a signed-in account). The rules come from busic (MIT).
+namespace youtube
+
+const MUSIC: str = "https://music.youtube.com/youtubei/v1"
+const TV: str = "https://www.youtube.com/youtubei/v1"
+const WEB_CLIENT: str = r#""clientName":"WEB_REMIX","clientVersion":"1.20261215.01.00","hl":"en""#
+const SOUND_CLIENT: str = r#""clientName":"VISIONOS","clientVersion":"0.1","deviceMake":"Apple","deviceModel":"RealityDevice14,1","osName":"visionOS","osVersion":"1.3.21O771","hl":"en""#
+const TV_CLIENT: str = r#""clientName":"TVHTML5","clientVersion":"7.20261220.19.00","hl":"en""#
+const WEB_HEADERS: str = "Origin: https://music.youtube.com\r\n"
+const SOUND_HEADERS: str = "User-Agent: com.google.visionos.youtube/0.1 (RealityDevice14,1; U; CPU visionOS 1_3 like Mac OS X;)\r\n"
+/// Asks a search for songs only.
+const ONLY_SONGS: str = "EgWKAQIIAWoKEAkQBRAKEAMQBA=="
+/// YouTube's own mixes never end.
+const MOST_MIX_SONGS: u64 = 150
+const MOST_PAGES: u64 = 50
+
+/// Who asks: YouTube Music's web page, or the Vision Pro app.
+@derive(Copy)
+enum Caller { Page, Headset }
+
+pub struct Client {
+    /// The name YouTube gives us in its first answer. It gives no sound to a caller without one.
+    priv visitor: str
+    pub account: Account
+}
+
+pub fn Client.new(move login: str) -> Client { Client { visitor: "", account: Account { login: move login } } }
+
+fn parsed(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
+
+fn quoted(text: str) -> str { std.json.encode(text) }
+
+fn Client.ask(mut c: Client, what: str, caller: Caller, fields: str) -> std.json.Value needs { Web } fails { NoAnswer } {
+    let (client, headers) = match caller {
+        .Page => (WEB_CLIENT, WEB_HEADERS)
+        .Headset => (SOUND_CLIENT, SOUND_HEADERS)
+    }
+    let name = if c.visitor == "" { "" } else { ",\"visitorData\":${quoted(c.visitor)}" }
+    let body = "{\"context\":{\"client\":{$client$name}}$fields}"
+    let answer = parsed(Web.post("$MUSIC/$what?prettyPrint=false", headers, body)?)
+    if c.visitor == "" { c.visitor = text_at(answer, "responseContext.visitorData") }
+    answer
+}
+
+pub fn Client.search(mut c: Client, query: str) -> Vec<Track> needs { Web } fails { NoAnswer } {
+    tracks(c.ask("search", .Page, ",\"query\":${quoted(query)},\"params\":\"$ONLY_SONGS\"")?)
+}
+
+/// Songs like the song `id`, which comes first.
+pub fn Client.radio(mut c: Client, id: str) -> Vec<Track> needs { Web } fails { NoAnswer } {
+    let video = quoted(id)
+    let list = quoted("RDAMVM$id")
+    tracks(c.ask("next", .Page, ",\"videoId\":$video,\"playlistId\":$list,\"isAudioOnly\":true")?)
+}
+
+/// The pieces of a song's sound, or why it cannot be played.
+pub fn Client.sound(mut c: Client, id: str) -> Result<Vec<Piece>, str> needs { Web } fails { NoAnswer } {
+    if c.visitor == "" { let _ = c.ask("visitor_id", .Page, "")? }
+    let fields = ",\"videoId\":${quoted(id)},\"contentCheckOk\":true,\"racyCheckOk\":true"
+    match stream_list(c.ask("player", .Headset, fields)?) {
+        .Err(reason) => .Err(reason.clone())
+        .Ok(formats) => {
+            let .Some(list) = sound_list(Web.get(formats, "")?) else { return .Err("This song has no sound of its own") }
+            let found = pieces(Web.get(list, "")?)
+            if found.len() == 0 { .Err("YouTube gave an empty song") } else { .Ok(move found) }
+        }
+    }
+}
+
+/// Asks as the signed-in account. Without one, or when YouTube ended the sign-in, the answer is empty.
+fn Client.mine(mut c: Client, what: str, fields: str, now_ms: u64) -> std.json.Value needs { Web } fails { NoAnswer } {
+    if !c.account.renew(now_ms)? { return .Null }
+    let body = "{\"context\":{\"client\":{$TV_CLIENT}}$fields}"
+    parsed(Web.post("$TV/$what?prettyPrint=false", "Authorization: Bearer ${c.account.pass}\r\n", body)?)
+}
+
+/// The account's own playlists, then YouTube's mixes for it.
+pub fn Client.library(mut c: Client, now_ms: u64) -> Vec<Playlist> needs { Web } fails { NoAnswer } {
+    let all = playlists(c.mine("browse", ",\"browseId\":\"FEmusic_liked_playlists\"", now_ms)?)
+    for p in shelves(c.mine("browse", ",\"browseId\":\"FEtopics_music\"", now_ms)?) {
+        all.push(Playlist { id: p.id.clone(), title: p.title.clone() })
+    }
+    all
+}
+
+/// The songs of a playlist from `library`.
+pub fn Client.playlist(mut c: Client, id: str, now_ms: u64) -> Vec<Track> needs { Web } fails { NoAnswer } {
+    if id.contains(" ") {
+        let gap = id.find(" ") ?? 0
+        let mix = id[0..gap]
+        let answer = c.mine("next", ",\"playlistId\":${quoted(mix)},\"videoId\":${quoted(id[gap + 1..id.len()])}", now_ms)?
+        return mix_tracks(answer, mix)
+    }
+    let all: Vec<Track> = []
+    let fields = ",\"browseId\":${quoted(id)}"
+    for _ in 0..MOST_PAGES {
+        let answer = c.mine("browse", fields, now_ms)?
+        let page = tracks(answer)
+        let more = next_page(answer)
+        let empty = page.len() == 0
+        for t in move page { all.push(move t) }
+        if empty || more == "" || (id.starts_with("VLRD") && all.len() >= MOST_MIX_SONGS) { break }
+        fields = ",\"continuation\":${quoted(more)}"
+    }
+    all
+}

@@ -1,0 +1,12 @@
+namespace net
+
+test "an address splits into its host and path" {
+    assert address("https://a.example/b?c=1") == .Some(Address { host: "a.example", path: "/b?c=1" })
+    assert address("https://a.example") == .Some(Address { host: "a.example", path: "/" })
+}
+
+test "only plain https addresses are used" {
+    for url in ["http://a.example/", "https://", "https://a.example:8443/", "https://user@a.example/", "file:///c:/x"] {
+        assert address(url) == .None
+    }
+}

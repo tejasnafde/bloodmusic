@@ -1,0 +1,98 @@
+/// Plays samples through waveOut, the oldest and lightest sound API in Windows.
+namespace sound
+
+const HEADER_BYTES: u64 = 48
+const WHDR_DONE: u32 = 1
+
+pub struct Speaker {
+    priv device: u64
+    priv rate: u32
+    /// Blocks that Windows still plays: the address of each `WaveHeader`, with its samples behind it.
+    priv blocks: Vec<u64>
+}
+
+/// Opens the default output. It fails when the computer has none.
+pub fn Speaker.open(rate: u32, channels: u32) -> Speaker needs { Wave } fails { SoundError } {
+    let device: u64 = 0
+    // WAVE_MAPPER, CALLBACK_NULL
+    let code = Wave.open(mut device, 0xFFFFFFFF, wave_format(rate, channels), 0, 0, 0)
+    if code != 0 { fail SoundError { step: "waveOutOpen", code } }
+    Speaker { device, rate, blocks: [] }
+}
+
+/// `WAVEFORMATEX` for 16-bit samples, as its 9 words.
+fn wave_format(rate: u32, channels: u32) -> [u16; 9] {
+    let block = channels * 2
+    let bytes = rate * block
+    [1, channels.to_u16(), (rate & 0xFFFF).to_u16(), (rate >> 16).to_u16(), (bytes & 0xFFFF).to_u16(), (bytes >> 16).to_u16(), block.to_u16(), 16, 0]
+}
+
+/// Queues `samples` behind what is already playing.
+pub fn Speaker.play(mut s: Speaker, samples: [i16]) needs { Wave, winapi.Kernel, std.Unsafe } fails { SoundError } {
+    let bytes = samples.len() * 2
+    if bytes == 0 { return }
+    let block = winapi.Kernel.global_alloc(0, HEADER_BYTES + bytes)
+    if block == 0 { fail SoundError { step: "sound memory", code: 0 } }
+    let to = std.ffi.MutPtr.from_raw<i16>(block + HEADER_BYTES)
+    for i in 0..samples.len() { to.write_at(i, samples[i]) }
+    std.ffi.MutPtr.from_raw<WaveHeader>(block).write(WaveHeader { data: block + HEADER_BYTES, bytes: bytes.to_u32() })
+    let code = Wave.prepare(s.device, block, HEADER_BYTES.to_u32())
+    if code == 0 { code = Wave.write(s.device, block, HEADER_BYTES.to_u32()) }
+    if code != 0 {
+        let _ = Wave.unprepare(s.device, block, HEADER_BYTES.to_u32())
+        let _ = winapi.Kernel.global_free(block)
+        fail SoundError { step: "waveOutWrite", code }
+    }
+    s.blocks.push(block)
+}
+
+/// Gives back the blocks that have played. Returns how many still wait.
+pub fn Speaker.waiting(mut s: Speaker) -> u64 needs { Wave, winapi.Kernel, std.Unsafe } {
+    let done: u64 = 0
+    while done < s.blocks.len() {
+        let block = s.blocks[done]
+        if std.ffi.Ptr.from_raw<WaveHeader>(block).read().flags & WHDR_DONE == 0 { break }
+        let _ = Wave.unprepare(s.device, block, HEADER_BYTES.to_u32())
+        let _ = winapi.Kernel.global_free(block)
+        done += 1
+    }
+    if done > 0 {
+        let left: Vec<u64> = []
+        for i in done..s.blocks.len() { left.push(s.blocks[i]) }
+        s.blocks = left
+    }
+    s.blocks.len()
+}
+
+/// How much has been heard since `open` or `stop`, in milliseconds.
+pub fn Speaker.heard_ms(s: Speaker) -> u64 needs { Wave } {
+    let time = WaveTime {}
+    if Wave.position(s.device, mut time, 12) != 0 || time.kind != 2 { return 0 }
+    time.samples.to_u64() * 1000 / s.rate.to_u64()
+}
+
+pub fn Speaker.pause(s: Speaker) needs { Wave } { let _ = Wave.pause(s.device) }
+pub fn Speaker.resume(s: Speaker) needs { Wave } { let _ = Wave.resume(s.device) }
+
+/// `level` is 0 to 100. The ear hears steps, not amounts, so the middle is a quarter of the power.
+pub fn Speaker.set_volume(s: Speaker, level: u32) needs { Wave } {
+    let one = loudness(level)
+    let _ = Wave.set_volume(s.device, one << 16 | one)
+}
+
+fn loudness(level: u32) -> u32 {
+    let n = std.num.min(level, 100)
+    n * n * 0xFFFF / 10000
+}
+
+/// Drops everything that waits.
+pub fn Speaker.stop(mut s: Speaker) needs { Wave, winapi.Kernel, std.Unsafe } {
+    // This marks every block as played.
+    let _ = Wave.reset(s.device)
+    let _ = s.waiting()
+}
+
+pub fn Speaker.close(mut s: Speaker) needs { Wave, winapi.Kernel, std.Unsafe } {
+    s.stop()
+    let _ = Wave.close(s.device)
+}

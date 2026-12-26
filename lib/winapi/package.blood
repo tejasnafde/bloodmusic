@@ -62,6 +62,7 @@ Package {
             "SetWindowPos",
             "Shell_NotifyIconW",
             "ShowWindow",
+            "Sleep",
             "TrackPopupMenu",
             "app_wndproc",
             "lstrcpyW",

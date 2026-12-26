@@ -1,0 +1,86 @@
+namespace live_probe
+
+layer youtube.Web.Real(session: u64): youtube.Web needs { net.WinHttp } {
+    fn post(url: str, headers: str, body: str) -> str fails { youtube.NoAnswer } {
+        try { std.text.from_utf8_lossy(net.post(session, url, headers, body)?.body) } catch { net.Offline { .. } => fail youtube.NoAnswer {} }
+    }
+    fn get(url: str, headers: str) -> str fails { youtube.NoAnswer } {
+        try { std.text.from_utf8_lossy(net.get(session, url, headers)?.body) } catch { net.Offline { .. } => fail youtube.NoAnswer {} }
+    }
+}
+
+/// 1 when the vault fails, 2 when there is no HTTPS, 3 when YouTube finds no songs. YouTube refusing
+/// the sound, or a computer without an output, is only printed: neither is a fault of this code.
+pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    provide { std.Unsafe, winapi.Kernel, vault.Dpapi, net.WinHttp, sound.Media, sound.Wave } { provide { sound.Call } {
+        let locked = vault.lock("not a real secret") ?? []
+        let opened = vault.unlock(locked) ?? ""
+        if opened != "not a real secret" || locked.len() < 32 {
+            say("the vault failed")?
+            return 1
+        }
+        locked[locked.len() / 2] ^= 1
+        if vault.unlock(locked) is .Some(_) {
+            say("the vault opened a changed secret")?
+            return 1
+        }
+        say("vault ok")?
+        let session = net.start("bloodmusic")
+        defer { let _ = net.WinHttp.close(session) }
+        provide { youtube.Web.Real(session) } { ask(session)? }
+    } }
+}
+
+fn say(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("probe: $text\n")? }
+
+bundle Windows = { std.Unsafe, winapi.Kernel, net.WinHttp, sound.Media, sound.Wave, sound.Call }
+
+fn ask(session: u64) -> u8 needs { std.sys.Stdio, youtube.Web, Windows } fails { std.sys.IoError } {
+    let c = youtube.Client.new("")
+    let found = try { c.search("daft punk")? } catch { youtube.NoAnswer {} => {
+        say("no HTTPS answer")?
+        return 2
+    } }
+    say("search found ${found.len()} songs")?
+    if found.len() == 0 { return 3 }
+    let given = c.sound(found[0].id) ?? .Err("no answer")
+    match given {
+        .Err(reason) => say("no sound: $reason")?
+        .Ok(pieces) => {
+            say("the first song has ${pieces.len()} pieces")?
+            try { listen(session, pieces[0].url)? } catch {
+                net.Offline { step } => say("the piece did not come: $step")?
+                aac.NotAac { .. } => say("the piece is not AAC")?
+                sound.SoundError { step, code } => say("$step failed with $code")?
+                _ => ?
+            }
+        }
+    }
+    0
+}
+
+/// Decodes one piece, and plays its first second when the computer has an output.
+fn listen(session: u64, url: str) needs { std.sys.Stdio, Windows } fails { std.sys.IoError, net.Offline, aac.NotAac, sound.SoundError } {
+    let answer = net.get(session, url, "")?
+    say("the piece: status ${answer.status}, ${answer.body.len()} bytes")?
+    let at = aac.skip_id3(answer.body)
+    let format = aac.format(answer.body, at)?
+    sound.start()?
+    let decoder = sound.Decoder.open(format)?
+    let samples: Vec<i16> = []
+    while aac.frame_len(answer.body, at) is .Some(len) {
+        decoder.push(answer.body.view_of()[at..at + len], mut samples)?
+        at += len
+    }
+    let loudest: i16 = 0
+    for s in samples { loudest = std.num.max(loudest, s) }
+    let ms = samples.len() * 1000 / decoder.channels.to_u64() / decoder.rate.to_u64()
+    say("decoded $ms ms, loudest $loudest")?
+    let speaker = sound.Speaker.open(decoder.rate, decoder.channels)?
+    speaker.set_volume(0)
+    speaker.play(samples.view_of()[0..std.num.min(samples.len(), 88200)])?
+    while speaker.waiting() > 0 { winapi.Kernel.sleep(20) }
+    say("played ${speaker.heard_ms()} ms")?
+    speaker.close()
+    decoder.close()
+}

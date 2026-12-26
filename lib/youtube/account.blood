@@ -1,0 +1,134 @@
+/// Signing in the way a TV does: YouTube gives a short code, and the user allows it in a browser.
+/// Bloodmusic never sees the password.
+namespace youtube
+
+const CODE_URL: str = "https://www.youtube.com/o/oauth2/device/code"
+const TOKEN_URL: str = "https://www.youtube.com/o/oauth2/token"
+const REVOKE_URL: str = "https://oauth2.googleapis.com/revoke?token="
+/// YouTube only shows its TV page to a TV.
+const TV_HEADERS: str = "User-Agent: Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version\r\n"
+
+pub struct Account {
+    /// Signs in again later. Whoever has it can use the account, so it is only saved encrypted.
+    pub login: str
+    /// Good for about an hour, and never saved.
+    priv pass: str = ""
+    priv pass_ends_ms: u64 = 0
+    /// The names of YouTube's TV app, read from its public page when first needed.
+    priv app_id: str = ""
+    priv app_secret: str = ""
+}
+
+/// What the user has to allow, and where.
+@derive(Eq, Show)
+pub struct Code { pub shown: str, pub page: str, priv secret: str, pub wait_s: u64 }
+
+@derive(Copy, Eq, Show)
+pub enum Allowed { Yes, NotYet, Slower, No }
+
+pub fn Account.signed_in(a: Account) -> bool { a.login != "" }
+
+/// What follows the first `mark` in `text`, up to `end`. Empty when either is missing.
+fn between(text: str, mark: str, end: str) -> str {
+    let from = text.find(mark) ?? return ""
+    let rest = text[from + mark.len()..text.len()]
+    let to = rest.find(end) ?? return ""
+    rest[0..to].clone()
+}
+
+/// Finds the TV app's ID and secret in its script: `clientId:"..",xx:".."`.
+fn app_names(script: str) -> Option<(str, str)> {
+    let id = between(script, "clientId:\"", "\"")
+    let pair = between(script, "clientId:\"$id\"", "}")
+    let secret = between(pair, ":\"", "\"")
+    if id == "" || secret == "" { .None } else { .Some((id, secret)) }
+}
+
+/// The address of the TV page's main script.
+fn script_address(page: str) -> Option<str> {
+    let path = between(between(page, "id=\"base-js\"", ">"), "src=\"", "\"")
+    // Only YouTube's own script may name the app.
+    if path.starts_with("/s/") { .Some("https://www.youtube.com$path") } else { .None }
+}
+
+fn Account.learn_app(mut a: Account) -> bool needs { Web } fails { NoAnswer } {
+    if a.app_id != "" { return true }
+    let .Some(script) = script_address(Web.get("https://www.youtube.com/tv", TV_HEADERS)?) else { return false }
+    let .Some((id, secret)) = app_names(Web.get(script, TV_HEADERS)?) else { return false }
+    a.app_id = id.clone()
+    a.app_secret = secret.clone()
+    true
+}
+
+/// Starts signing in. `.None` when YouTube changed its page or gave no code. `device` is a new
+/// random ID.
+pub fn Account.start(mut a: Account, device: str) -> Option<Code> needs { Web } fails { NoAnswer } {
+    if !a.learn_app()? { return .None }
+    let body = "{\"client_id\":${quoted(a.app_id)},\"scope\":\"http://gdata.youtube.com https://www.googleapis.com/auth/youtube\",\"device_id\":${quoted(device)},\"device_model\":\"ytlr::\"}"
+    let answer = parsed(Web.post(CODE_URL, "", body)?)
+    let secret = text_at(answer, "device_code")
+    let shown = text_at(answer, "user_code")
+    let page = text_at(answer, "verification_url")
+    // This opens in the browser, so it has to be a web page of Google's.
+    if secret == "" || shown == "" || !is_google_page(page) { return .None }
+    let wait_s = std.num.max(number_at(answer, "interval"), 5)
+    .Some(Code { page: "$page?user_code=$shown", shown, secret, wait_s })
+}
+
+fn is_google_page(url: str) -> bool {
+    for start in ["https://www.google.com/", "https://accounts.google.com/", "https://www.youtube.com/"] {
+        if url.starts_with(start) { return true }
+    }
+    false
+}
+
+/// Asks whether the user has allowed `code`. Ask again after `code.wait_s` seconds on `NotYet`.
+pub fn Account.check(mut a: Account, code: Code, now_ms: u64) -> Allowed needs { Web } fails { NoAnswer } {
+    let error = a.token("http://oauth.net/grant_type/device/1.0", "code", code.secret, now_ms)?
+    if error == "" { return .Yes }
+    if error == "authorization_pending" { return .NotYet }
+    if error == "slow_down" { return .Slower }
+    .No
+}
+
+/// Makes sure `pass` still works. False when nobody is signed in.
+fn Account.renew(mut a: Account, now_ms: u64) -> bool needs { Web } fails { NoAnswer } {
+    if a.pass != "" && now_ms < a.pass_ends_ms { return true }
+    if a.login == "" || !a.learn_app()? { return false }
+    let login = a.login.clone()
+    let error = a.token("refresh_token", "refresh_token", login, now_ms)?
+    // YouTube ended the sign-in, for example because the user removed the app from the account.
+    if error == "invalid_grant" { a.login = "" }
+    error == ""
+}
+
+/// Gets a new `pass`, and a `login` when YouTube sends one. Returns YouTube's error, or "".
+fn Account.token(mut a: Account, grant: str, key: str, value: str, now_ms: u64) -> str needs { Web } fails { NoAnswer } {
+    let body = "{\"client_id\":${quoted(a.app_id)},\"client_secret\":${quoted(a.app_secret)},\"grant_type\":${quoted(grant)},\"$key\":${quoted(value)}}"
+    let answer = parsed(Web.post(TOKEN_URL, "", body)?)
+    a.pass = text_at(answer, "access_token")
+    if a.pass == "" {
+        let error = text_at(answer, "error")
+        return if error == "" { "unknown" } else { error }
+    }
+    // One minute early, so it does not end while a question is on its way.
+    a.pass_ends_ms = now_ms + std.num.max(number_at(answer, "expires_in"), 60) * 1000 - 60000
+    let login = text_at(answer, "refresh_token")
+    if login != "" { a.login = login }
+    ""
+}
+
+/// Forgets the account, and asks Google to end the sign-in.
+pub fn Account.sign_out(mut a: Account) needs { Web } {
+    let login = std.mem.take(mut a.login)
+    a.pass = ""
+    if login == "" { return }
+    let url = REVOKE_URL.clone()
+    std.url.encode_component(mut url, login)
+    let _ = Web.post(url, "", "{}") ?? ""
+}
+
+fn number_at(node: std.json.Value, path: str) -> u64 {
+    let .Some(v) = at(node, path) else { return 0 }
+    v.as_u64() ?? 0
+}

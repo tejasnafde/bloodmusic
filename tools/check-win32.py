@@ -34,6 +34,13 @@ COM_STRUCTS = {
     "OutputInfo": ("MFT_OUTPUT_STREAM_INFO", "dwFlags cbSize cbAlignment"),
 }
 
+WAVE_STRUCTS = {
+    "WaveHeader": ("WAVEHDR", "lpData dwBufferLength dwBytesRecorded dwUser dwFlags dwLoops lpNext reserved"),
+    "WaveTime": ("MMTIME", "wType u.sample u.sample+4"),
+}
+
+VAULT_STRUCTS = {"Blob": ("DATA_BLOB", "cbData pbData")}
+
 # Method slot in com.blood -> (interface, method, the `Call` functions it is called through)
 METHODS = {
     "RELEASE": ("IUnknown", "Release", "plain"),
@@ -66,6 +73,19 @@ CONSTANTS = {
     **{name: name for name in ("WM_CLOSE WM_ACTIVATE WM_PAINT WM_SETTINGCHANGE WM_DISPLAYCHANGE WM_CONTEXTMENU "
                                "WM_TIMER WM_LBUTTONUP WM_RBUTTONUP WM_DPICHANGED NIM_ADD NIM_MODIFY NIM_DELETE").split()},
     "NIF_MESSAGE | NIF_ICON | NIF_TIP": "NIF_ALL",
+    "CRYPTPROTECT_UI_FORBIDDEN": 1,
+    "WHDR_DONE": "WHDR_DONE",
+    "TIME_SAMPLES": 2,
+    "WAVE_MAPPER": 0xFFFFFFFF,
+    "WAVE_FORMAT_PCM": 1,
+    "WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY": 4,
+    "WINHTTP_FLAG_SECURE": 0x00800000,
+    "WINHTTP_OPTION_DISABLE_FEATURE": 63,
+    "WINHTTP_DISABLE_COOKIES": 1,
+    "WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_REDIRECTS": 3,
+    "WINHTTP_OPTION_DECOMPRESSION": 118,
+    "WINHTTP_DECOMPRESSION_FLAG_ALL": 3,
+    "WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER": 0x20000013,
     "MF_VERSION": 0x00020070,
     "MFSTARTUP_LITE": 1,
     "COINIT_MULTITHREADED": 0,
@@ -126,7 +146,7 @@ def struct_checks(path, structs):
 
 
 def constant_checks():
-    source = "".join(p.read_text(encoding="utf-8") for lib in ("winapi", "sound") for p in (ROOT / "lib" / lib).glob("*.blood"))
+    source = "".join(p.read_text(encoding="utf-8") for lib in ("winapi", "sound", "net") for p in (ROOT / "lib" / lib).glob("*.blood"))
     named = {k: int(v.replace("_", ""), 0) for k, v in re.findall(r"const (\w+): u\d+ = (\w+)", source)}
     for expression, value in CONSTANTS.items():
         value = named[value] if isinstance(value, str) else value
@@ -185,6 +205,9 @@ PRELUDE = """
 #include <initializer_list>
 #include <shellapi.h>
 #include <dwmapi.h>
+#include <mmsystem.h>
+#include <winhttp.h>
+#include <dpapi.h>
 #include <mmreg.h>
 #include <mfidl.h>
 #include <mftransform.h>
@@ -206,8 +229,9 @@ template <class R, class... A> constexpr bool same(R (*)(A...), std::initializer
 
 
 def main():
-    checks = [*struct_checks("lib/winapi/types.blood", STRUCTS), *struct_checks("lib/sound/com.blood", COM_STRUCTS), *constant_checks(),
-              *function_checks("lib/winapi/sys.blood"), *function_checks("lib/sound/com.blood"), *method_checks()]
+    checks = [*struct_checks("lib/winapi/types.blood", STRUCTS), *struct_checks("lib/sound/com.blood", COM_STRUCTS), *struct_checks("lib/sound/wave.blood", WAVE_STRUCTS), *struct_checks("lib/vault/sys.blood", VAULT_STRUCTS), *constant_checks(),
+              *function_checks("lib/winapi/sys.blood"), *function_checks("lib/sound/com.blood"),
+              *function_checks("lib/sound/wave.blood"), *function_checks("lib/net/sys.blood"), *function_checks("lib/vault/sys.blood"), *method_checks()]
     guids = check_guids()
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
