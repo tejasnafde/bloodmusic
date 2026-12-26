@@ -12,7 +12,7 @@ layer Web.Pretend: Web {
                 return if body.contains(r#""videoId":"gone""#) {
                     r#"{"playabilityStatus":{"reason":"Not here"}}"#
                 } else {
-                    r#"{"streamingData":{"hlsManifestUrl":"https://y.example/formats"}}"#
+                    r#"{"playabilityStatus":{"status":"OK"},"streamingData":{"hlsManifestUrl":"https://y.example/formats"}}"#
                 }
             }
             if url.contains("/search?") && body.contains(r#""query":"say \"hi\"""#) {
