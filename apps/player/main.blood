@@ -39,10 +39,10 @@ pub fn main() -> u8 {
         let orders = std.sync.Channel.new<Play>(0)
         let events = std.sync.Channel.new<Event>(0)
         let login = load_login()
-        provide { youtube.Web.Real(session) } {
+        provide { youtube.Web.Real(session), Bell.Window(window) } {
             scope {
-                let asking = fork { answer_questions(asks, events, window, login) }
-                let playing = fork { play_songs(orders, events, window, session) }
+                let asking = fork { answer_questions(asks, events, login) }
+                let playing = fork { play_songs(orders, events, session) }
                 run(window, login != "", asks, orders, events)
                 asks.close()
                 orders.close()

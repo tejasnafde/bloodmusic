@@ -1,0 +1,40 @@
+namespace player
+
+layer Bell.Silent: Bell {
+    fn ring() {}
+    fn now_ms() -> u64 { 0 }
+}
+
+layer youtube.Web.Two: youtube.Web {
+    fn post(url: str, headers: str, body: str) -> str {
+        let songs = "{\"playlistPanelVideoRenderer\":{\"videoId\":\"a\",\"title\":{\"simpleText\":\"A\"}}},{\"playlistPanelVideoRenderer\":{\"videoId\":\"b\",\"title\":{\"simpleText\":\"B\"}}}"
+        if url.contains("/search?") || url.contains("/next?") { "{\"x\":[$songs]}" } else { "{}" }
+    }
+    fn get(url: str, headers: str) -> str { "" }
+}
+
+test "a search and then a radio are both answered" {
+    provide { std.tasks.PoolTasks, Bell.Silent, youtube.Web.Two, std.sys.Random.Fixed } {
+        let asks = std.sync.Channel.new<Ask>(0)
+        let events = std.sync.Channel.new<Event>(0)
+        let got = ""
+        scope {
+            let asking = fork { answer_questions(asks, events, "") }
+            let _ = asks.try_send(.Search { query: "x" })
+            match (events.recv() ?? .Ended { id: "" }) {
+                .Found { query, tracks } => { got = "$query ${tracks.len()}" }
+                _ => {}
+            }
+            let _ = asks.try_send(.Radio { id: "a" })
+            match (events.recv() ?? .Ended { id: "" }) {
+                .Similar { id, tracks } => { got = "$got $id ${tracks.len()}" }
+                _ => {}
+            }
+            asks.close()
+            std.tasks.Task.join_ok(move asking)
+        }
+        assert got == "x 2 a 2"
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move events)
+    }
+}

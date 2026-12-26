@@ -5,7 +5,7 @@ const TICK_NS: u64 = 250_000_000
 /// Pieces that wait in the speaker. One piece is about 7 seconds.
 const AHEAD: u64 = 2
 
-bundle Audio = { std.Unsafe, winapi.Kernel, winapi.User, net.WinHttp, sound.Media, sound.Wave, sound.Call }
+bundle Audio = { std.Unsafe, winapi.Kernel, Bell, net.WinHttp, sound.Media, sound.Wave, sound.Call }
 
 /// The song that plays, and what plays it.
 struct Deck {
@@ -29,34 +29,34 @@ struct Deck {
 }
 
 /// Follows orders until `orders` closes.
-fn play_songs(orders: std.sync.Channel<Play>, events: std.sync.Channel<Event>, window: u64, session: u64) needs { youtube.Web, Audio } {
+fn play_songs(orders: std.sync.Channel<Play>, events: std.sync.Channel<Event>, session: u64) needs { youtube.Web, Audio } {
     try { sound.start()? } catch {
         // Every song will then fail with its own message, but searching still works.
-        sound.SoundError { step, code } => tell(events, window, .Trouble { text: "Windows has no sound decoder ($step, $code)" })
+        sound.SoundError { step, code } => tell(events, .Trouble { text: "Windows has no sound decoder ($step, $code)" })
     }
     let d = Deck { client: youtube.Client.new(""), session, pieces: [], decoder: sound.Decoder.closed(), speaker: sound.Speaker.closed() }
     while true {
         if d.id == "" || d.paused {
-            d.follow(orders.recv() ?? break, orders.len(), events, window)
+            d.follow(orders.recv() ?? break, orders.len(), events)
         } else {
             match orders.recv_timeout(TICK_NS) {
-                .Ok(order) => d.follow(order, orders.len(), events, window)
+                .Ok(order) => d.follow(order, orders.len(), events)
                 .Err(.Closed) => break
                 .Err(.Timeout) => {}
             }
         }
-        if d.id != "" && !d.paused { d.go_on(events, window) }
+        if d.id != "" && !d.paused { d.go_on(events) }
     }
     d.hush()
 }
 
 /// `more` is how many orders wait behind this one.
-fn Deck.follow(mut d: Deck, order: Play, more: u64, events: std.sync.Channel<Event>, window: u64) needs { youtube.Web, Audio } {
+fn Deck.follow(mut d: Deck, order: Play, more: u64, events: std.sync.Channel<Event>) needs { youtube.Web, Audio } {
     match order {
         .Song { id } => {
             d.stop()
             // Someone who skips quickly only wants the last song.
-            if more == 0 { d.start(id, events, window) }
+            if more == 0 { d.start(id, events) }
         }
         .Pause => {
             d.paused = true
@@ -82,13 +82,13 @@ fn Deck.follow(mut d: Deck, order: Play, more: u64, events: std.sync.Channel<Eve
     }
 }
 
-fn Deck.start(mut d: Deck, id: str, events: std.sync.Channel<Event>, window: u64) needs { youtube.Web, winapi.User } {
+fn Deck.start(mut d: Deck, id: str, events: std.sync.Channel<Event>) needs { youtube.Web, Bell } {
     match d.client.sound(id) ?? .Err("No connection to YouTube") {
-        .Err(reason) => tell(events, window, .Failed { id: id.clone(), text: reason.clone() })
+        .Err(reason) => tell(events, .Failed { id: id.clone(), text: reason.clone() })
         .Ok(pieces) => {
             let ms: u64 = 0
             for p in pieces { ms += p.ms }
-            tell(events, window, .Started { id: id.clone(), ms })
+            tell(events, .Started { id: id.clone(), ms })
             d.id = id.clone()
             d.pieces = pieces.clone()
         }
@@ -112,10 +112,10 @@ fn Deck.stop(mut d: Deck) needs { Audio } {
 }
 
 /// Fetches when needed, and tells the window how far the song is.
-fn Deck.go_on(mut d: Deck, events: std.sync.Channel<Event>, window: u64) needs { youtube.Web, Audio } {
+fn Deck.go_on(mut d: Deck, events: std.sync.Channel<Event>) needs { youtube.Web, Audio } {
     let trouble = try {
         if d.feed()? {
-            tell(events, window, .Position { id: d.id.clone(), ms: d.from_ms + d.speaker.heard_ms() })
+            tell(events, .Position { id: d.id.clone(), ms: d.from_ms + d.speaker.heard_ms() })
             return
         }
         ""
@@ -124,7 +124,7 @@ fn Deck.go_on(mut d: Deck, events: std.sync.Channel<Event>, window: u64) needs {
         aac.NotAac { .. } => "YouTube stopped sending this song"
         sound.SoundError { step, code } => "Windows cannot play this ($step, $code)"
     }
-    tell(events, window, if trouble == "" { Event.Ended { id: d.id.clone() } } else { Event.Failed { id: d.id.clone(), text: trouble } })
+    tell(events, if trouble == "" { Event.Ended { id: d.id.clone() } } else { Event.Failed { id: d.id.clone(), text: trouble } })
     d.stop()
 }
 

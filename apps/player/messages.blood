@@ -41,8 +41,20 @@ pub enum Event {
     Failed { id: str, text: str }
 }
 
-/// Puts `event` in the window's queue and wakes the window.
-fn tell(events: std.sync.Channel<Event>, window: u64, move event: Event) needs { winapi.User } {
+/// How the workers reach the window. The tests have no window.
+pub shareable service Bell {
+    /// Makes the window look for events.
+    fn ring();
+    /// Milliseconds since some fixed moment.
+    fn now_ms() -> u64;
+}
+
+layer Bell.Window(window: u64): Bell needs { winapi.Kernel, winapi.User } {
+    fn ring() { let _ = winapi.User.post_message(window, winapi.WM_WAKE, 0, 0) }
+    fn now_ms() -> u64 { winapi.Kernel.tick_count() }
+}
+
+fn tell(events: std.sync.Channel<Event>, move event: Event) needs { Bell } {
     let _ = events.try_send(move event)
-    let _ = winapi.User.post_message(window, winapi.WM_WAKE, 0, 0)
+    Bell.ring()
 }
