@@ -22,7 +22,7 @@ or signed in with a real account.
 | Your own playlists | Reading them is tested with made-up answers. Never run with a real account |
 | The encrypted store for the sign-in | Windows CI and the laptop ran it with a made-up secret |
 
-There is no installer and no published release yet.
+There is no installer. Early, unsigned builds are on the [releases page](https://github.com/tejasnafde/bloodmusic/releases).
 
 ## Use it
 
