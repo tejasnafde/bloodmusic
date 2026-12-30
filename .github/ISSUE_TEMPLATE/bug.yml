@@ -1,0 +1,33 @@
+name: Bug
+description: Something does not work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Do not post tokens, sign-in codes or `sign-in.bin`. Report security problems in private, see SECURITY.md.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Include the words the window shows, if any.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to repeat it
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Bloodmusic commit or release, and Windows version
+    validations:
+      required: true
+  - type: dropdown
+    id: account
+    attributes:
+      label: Were you signed in?
+      options: ["No", "Yes"]
+    validations:
+      required: true
